@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PolyZoo: can AI teach itself to bargain?</title>
+<meta name="description" content="Four AI agents haggle in a paper town, rewrite their own notebooks after every round, and play again. Real recordings, played back in your browser.">
+<meta name="theme-color" content="#1f655c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231f655c'/%3E%3Cpath d='M8 5C6 3.6 4 3.6 2.5 4v8C4 11.6 6 11.6 8 13c2-1.400 4-1.400 5.500-1V4C12 3.600 10 3.600 8 5z' fill='%23fff'/%3E%3Cpath d='M8 5v8' stroke='%231f655c'/%3E%3C/svg%3E">
+<link rel="modulepreload" href="play.js">
+<link rel="preload" href="ds_r3.json" as="fetch" crossorigin>
+<style>/*CSS*/</style>
+</head>
+<body data-view="intro">
+<canvas id="c" aria-label="Paper town"></canvas>
+<div id="pins" aria-hidden="true"></div>
+<div id="tip" hidden></div>
+
+<header>
+  <a class="brand" href="../">PolyZoo</a>
+  <a class="link" href="../" data-t="data">All data</a>
+  <button id="lang" type="button" data-t="lang">中文</button>
+</header>
+
+<section id="intro">
+  <h1 data-t="h1">Can AI teach itself to bargain?</h1>
+  <p class="lead" data-t="sub">Four AI agents buy land and haggle in a paper town. After every round, each one reads back its own games, rewrites its own notebook, and plays again. Nobody tells them how to bargain.</p>
+  <p class="fine" id="real" data-t="real">This is called recursive self-improvement (RSI). Every move, offer and note here is a real recording.</p>
+  <button id="start" class="go" type="button" disabled><span data-t="loading">Unfolding the town…</span></button>
+  <span class="fine" id="mins" data-t="mins">About 4 minutes, skip any time</span>
+</section>
+
+<main id="side">
+  <div class="where"><ol id="loop"><li data-t="s1">Bargain</li><li data-t="s2">Look back</li><li data-t="s3">Rewrite</li></ol></div>
+  <div id="seats">
+    <button type="button" style="--c:var(--p0)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3l1.500 3h5l3 2v3h-4l-.5 4H20v6h-2v-3H9v3H7v-7l3-1V7z"/></svg><b>A</b><span class="nm"></span><strong class="pt">1,500</strong><small class="vr"></small></button>
+    <button type="button" style="--c:var(--p1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2l2.500 7h3L16 2l1.500 1-1 7 1.500 3-2 3 2 5H6l2-5-2-3 1.500-3-1-7z"/></svg><b>B</b><span class="nm"></span><strong class="pt">1,500</strong><small class="vr"></small></button>
+    <button type="button" style="--c:var(--p2)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l4 3h4l4-3v8l-3 3 1 7H7l1-7-2-3zM17 20c4 0 4-4 3-7l1.500-.5c1.500 5 0 9-4.500 9z"/></svg><b class="dk">C</b><span class="nm"></span><strong class="pt">1,500</strong><small class="vr"></small></button>
+    <button type="button" style="--c:var(--p3)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4h5l2 2.500h4l-1 2h-4v3l3 3-3 5H7l-5-6 5 1 5-3-2-3z"/></svg><b>D</b><span class="nm"></span><strong class="pt">1,500</strong><small class="vr"></small></button>
+  </div>
+  <p id="say" role="status"></p>
+  <article id="card" hidden></article>
+  <article id="end" hidden></article>
+</main>
+
+<footer>
+  <button id="pp" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-pause" d="M5 4h3.500v12H5zM11.500 4H15v12h-3.500z"/><path class="i-play" d="M6 3.500l10 6.500-10 6.500z"/></svg></button>
+  <button id="skip" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4l7 6-7 6zM10 4l7 6-7 6z"/></svg></button>
+  <button id="speed" type="button">1×</button>
+  <span id="round"></span>
+  <nav id="track"></nav>
+</footer>
+
+<dialog id="book" aria-labelledby="bookT">
+  <div class="tab"></div>
+  <header><h2 id="bookT"></h2><button id="bookX" type="button">✕</button></header>
+  <label><span id="bookK"></span><input id="bookV" type="range" min="0" value="0"></label>
+  <p class="fine"><mark id="bookN" hidden></mark></p>
+  <div id="bookB" tabindex="0"></div>
+</dialog>
+<noscript><p style="position:fixed;inset:auto 0 0;padding:16px;background:#fff">This page needs JavaScript. <a href="../">Open the plain version</a>.</p></noscript>
+<script>window.__story=fetch('ds_r3.json').then(function(r){return r.ok?r.json():Promise.reject(r)});window.__story.catch(function(){})</script>
+<script type="module" src="play.js"></script>
+</body>
+</html>

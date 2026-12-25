@@ -14,7 +14,6 @@ Note: with more than 2 players there is no trading yet (it comes with choosing a
 import argparse
 import json
 import os
-import random
 import time
 
 import llm_client
@@ -282,9 +281,6 @@ def main():
         print(f"{llm_client.API_KEY_ENV} is not set. Add it to your .env file, or run with --mode mock.")
         return
 
-    if args.seed is not None:
-        random.seed(args.seed)
-
     print(f"--- Booting Monopoly Playground Engine (mode: {args.mode}) ---")
     names = player_names(args.players)
     game = GameManager(
@@ -295,6 +291,7 @@ def main():
         maxCallsPerTurn=args.max_calls_per_turn,
         maxTurns=None if args.hide_horizon else args.turns,
         board=args.board,
+        seed=args.seed,
     )
     if args.deal is None:
         args.deal = default_deal(args.board, args.scenario)

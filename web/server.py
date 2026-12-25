@@ -35,6 +35,7 @@ from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, ".."))
 STATIC = os.path.join(HERE, "static")
+PLAY = os.path.join(HERE, "play", "dist")
 sys.path.insert(0, os.path.join(PROJECT, "monopoly"))
 sys.path.insert(0, HERE)
 
@@ -49,6 +50,7 @@ AUTH = auth.Auth()
 MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,100}$")
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                 ".webp": "image/webp",
                  ".json": "application/json; charset=utf-8"}
 
 
@@ -168,6 +170,9 @@ def list_games():
     return games
 
 
+REBUILD_LOCK = threading.Lock()  # a rebuild replays the game on Python's one shared dice stream: one at a time
+
+
 def load_game(game_id):
     """The log for a game id from the list (never an arbitrary path)."""
     known = {g["id"]: g for g in list_games()}
@@ -178,7 +183,8 @@ def load_game(game_id):
     meta = known[game_id]
     timeline, note = log.get("timeline"), None
     if not timeline:
-        timeline, note = replay.rebuild_timeline(log, meta["board"])
+        with REBUILD_LOCK:
+            timeline, note = replay.rebuild_timeline(log, meta["board"])
     return {"meta": meta, "settings": log.get("settings", {}), "timeline": timeline,
             "rebuilt": note, "winner": log.get("winner")}, None
 
@@ -465,7 +471,7 @@ def start_live(body):
 # HTTP
 # ---------------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Deedpool/1"
+    server_version = "PolyZoo/1"
 
     def log_message(self, fmt, *args):  # quiet: only errors
         if not str(args[1] if len(args) > 1 else "").startswith(("2", "3")):
@@ -496,9 +502,9 @@ class Handler(BaseHTTPRequestHandler):
     def _https(self):  # behind an HTTPS proxy or tunnel the cookie gets the Secure flag
         return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
 
-    def _static(self, name):
+    def _static(self, name, folder=STATIC):
         name = os.path.basename(name) or "index.html"
-        path = os.path.join(STATIC, name)
+        path = os.path.join(folder, name)
         if not os.path.isfile(path):
             return self._send(404, {"error": "not found"})
         with open(path, "rb") as f:
@@ -512,6 +518,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if url.path.startswith("/static/"):
                 return self._static(url.path[len("/static/"):])
+            if url.path == "/play":  # the paper-town game (web/play, built by build.mjs)
+                self.send_response(301)
+                self.send_header("Location", "/play/")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            if url.path.startswith("/play/"):
+                return self._static(url.path[len("/play/"):], PLAY)
             if url.path == "/api/boards":
                 return self._send(200, BOARDS)
             if url.path == "/api/games":
@@ -638,12 +651,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"error": f"{error.__class__.__name__}: {error}"})
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64   # a page asks for several files at once; the default of 5 refuses some when a few people open it
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--port", type=int, default=8765)
     args = p.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"Deedpool: http://localhost:{args.port}   (Ctrl+C to stop)")
+    server = Server(("127.0.0.1", args.port), Handler)
+    print(f"PolyZoo: http://localhost:{args.port}   (Ctrl+C to stop)")
     if not AUTH.has_accounts():
         print("No accounts yet: everyone can watch, nobody can start a game. "
               "Make one with  .venv/bin/python web/auth.py add NAME")

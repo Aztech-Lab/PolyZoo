@@ -1,3 +1,4 @@
+import os
 import random
 import json
 from player import Player
@@ -12,12 +13,18 @@ from negotiation import run_negotiation, ask_buy_decision
 # stated goal (LLM prompt) and decides the turn-limit winner, so goal, reward and winner match.
 # calculateEquity() (cash + prices) stays as the plain net-worth number.
 # Changing this one constant updates the score, the prompt's bonus table and the winner.
-SET_BONUS_RATE = 0.6
+SET_BONUS_RATE = float(os.environ.get("POLYZOO_SET_BONUS_RATE", "0.6"))  # env override: experiments only
 
 
 class GameManager:
     def __init__(self, playerNames, agents=None, maxNegotiationTurns=6, showThoughts=False,
-                 maxCallsPerTurn=None, maxTurns=None, board=None):
+                 maxCallsPerTurn=None, maxTurns=None, board=None, seed=None):
+        # The dice and the opening deal draw from the game's own generator, so nothing else in the process can shift
+        # them (until 2026-12-24 the waits before a retried model call, here and inside the openai package, drew from
+        # the shared `random` stream and changed the dice that followed). The same seed gives the same numbers as
+        # random.seed(seed) did, so saved games replay exactly. Pass `seed` for every seeded game; without it the
+        # shared stream is used.
+        self.rng = random if seed is None else random.Random(seed)
         self.players = [Player(name) for name in playerNames]
         # Planned number of dice rolls (all players together). Only shown to the agents so
         # they know when the game ends; the caller's loop still decides when to stop.
@@ -84,8 +91,8 @@ class GameManager:
 
     # ------------------------------------------------------------------ basics
     def rollDice(self):
-        die1 = random.randint(1, 6)
-        die2 = random.randint(1, 6)
+        die1 = self.rng.randint(1, 6)
+        die2 = self.rng.randint(1, 6)
         self.lastDice = (die1, die2)
         return die1 + die2, die1 == die2
 

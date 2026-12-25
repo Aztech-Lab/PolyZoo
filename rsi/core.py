@@ -10,7 +10,6 @@ import argparse
 import contextlib
 import json
 import os
-import random
 import re
 import sys
 import time
@@ -75,7 +74,6 @@ def play_game(job):
     max_calls_per_turn, max_reply_tokens, dry_run, out_json, out_txt.
     """
     reset_llm_counters()
-    random.seed(job["seed"])  # the dice are the only randomness in the engine
     order = job["order"]
     if job["dry_run"]:  # plumbing test: scripted bots, no model
         agents = {n: RuleBasedAgent(n, propose=True, float_ideas=i % 2 == 1) for i, n in enumerate(order)}
@@ -85,11 +83,12 @@ def play_game(job):
     game = GameManager(order, agents=agents, maxNegotiationTurns=job["max_negotiation_turns"],
                        showThoughts=True, maxCallsPerTurn=job["max_calls_per_turn"],
                        maxTurns=None if job.get("hide_horizon") else job["turns"],
-                       board=job.get("board", "classic7"))  # runs before 2026-12-11 have no "board" key
+                       board=job.get("board", "classic7"),  # runs before 2026-12-11 have no "board" key
+                       seed=job["seed"])  # the dice and the opening deal, the engine's only randomness
     started = time.time()
     stopped, error = False, None
     with open(job["out_txt"], "w", encoding="utf-8", buffering=1) as out, contextlib.redirect_stdout(out):  # line by line, so it can be watched
-        deal_properties(game, job.get("deal", 0))  # after random.seed: the same seed deals the same hands
+        deal_properties(game, job.get("deal", 0))  # the same seed deals the same hands
         try:
             for _ in range(job["turns"]):
                 game.executeTurn()

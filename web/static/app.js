@@ -1,5 +1,5 @@
 'use strict';
-/* Deedpool: plays back the engine's timeline (saved games) or streams a live game. */
+/* PolyZoo: plays back the engine's timeline (saved games) or streams a live game. */
 
 const $ = (s) => document.querySelector(s);
 function h(tag, cls, text) {
@@ -112,17 +112,18 @@ function renderBoardLegend() {
   item(r2, h('i', 'm-land'), t('legLand'));
 }
 const money = (n) => `$${n}`;
+const signed = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '±0');
 
 /* ------------------------------------------------------------------ api */
 // Static mode (the public site, web/build_static.py): no server. The server's answers were written
 // out as JSON files under data/, the browser does everything else; live games and accounts are off.
-const STATIC = !!window.DEEDPOOL_STATIC;
+const STATIC = !!window.POLYZOO_STATIC;
 const STATIC_STUBS = { '/api/me': { user: null, signup: false }, '/api/live/current': { id: null },
   '/api/models': { models: [], problem: null } };
-// With DEEDPOOL_DATA set (a Hugging Face dataset, web/publish_hf.py) the data comes from there, so new runs and
+// With POLYZOO_DATA set (a Hugging Face dataset, web/publish_hf.py) the data comes from there, so new runs and
 // generations appear without a rebuild; the copy bundled with the site is the fallback. Index and run files change
 // as runs grow, so they carry a per-minute cache buster; game files never change once written.
-const DATA_BASE = window.DEEDPOOL_DATA ? String(window.DEEDPOOL_DATA).replace(/\/*$/, '/') : '';
+const DATA_BASE = window.POLYZOO_DATA ? String(window.POLYZOO_DATA).replace(/\/*$/, '/') : '';
 async function fetchData(file) {
   if (DATA_BASE) {
     const bust = /^data\/(runs\.json|games\.json|runs\/)/.test(file) ? `?t=${Math.floor(Date.now() / 60000)}` : '';
@@ -169,6 +170,9 @@ async function pollData() {
   LIVE_SIG = sig;
   const changed = runs.filter((r) => !before.has(runSig(r))).map((r) => r.id);
   changed.forEach((id) => { delete R.cache[id]; });
+  if (M.id && changed.includes(M.id)) {                    // the match on screen has new rounds
+    const id = M.id, data = await getRun(id).catch(() => null); if (data && M.id === id) { takeRun(id, data); updateScrub(); toast(t('liveUpdated')); }
+  }
   if (!$('#runView').hidden && R.data && changed.includes(R.data.summary.id)) {
     const items = currentItems(), atEnd = R.sel >= items.length - 1;
     await openRun(R.data.summary.id, { l: letterOf(R.lineage), v: atEnd ? undefined : items[R.sel].v });
@@ -329,7 +333,7 @@ async function admin(body) {
 const G = {
   boards: null, board: null, players: [], events: [], idx: 0, st: null,
   playing: false, userPaused: false, speed: 1, timer: null, rollIdx: [], totalTurns: null,
-  live: null, meta: null, pawnPos: {}, moveTimers: [], tokens: 0, note: null,
+  live: null, meta: null, pawnPos: {}, moveTimers: [], tokens: 0, note: null, bonusK: 1, plan: null,
 };
 const sq = (i) => G.board.squares[i];
 function tokIdx(name) {
@@ -347,7 +351,8 @@ function freshState() {
   const pl = {};
   G.players.forEach((n) => { pl[n] = { cash: 1500, pos: 0, bankrupt: false, props: [] }; });
   // land: per square, one entry per landing ('land' | 'buy' | 'pay' | 'tax'); rent: rent collected per square
-  return { pl, owner: {}, land: {}, rent: {}, turn: 0, current: null, thinking: null, winner: undefined, reason: null, over: false };
+  return { pl, owner: {}, land: {}, rent: {}, turn: 0, current: null, thinking: null, winner: undefined, reason: null, over: false,
+    dice: null, pair: null, wrote: false };
 }
 function rebuildOwners() {
   G.st.owner = {};
@@ -359,14 +364,33 @@ function giveProp(i, to) {
 }
 function bonusOf(name) {
   let b = 0;
-  for (const g of Object.values(G.board.groups)) if (g.members.every((m) => G.st.owner[m] === name)) b += g.bonus;
+  for (const g of Object.values(G.board.groups)) if (g.members.every((m) => G.st.owner[m] === name)) b += Math.round(g.bonus * G.bonusK);
   return b;
+}
+// Some experiments change the set bonus. The record says what was paid: compare it with this board's usual bonus.
+function bonusFactor(events) {
+  for (const ev of events) for (const p of (ev.type === 'standings' || ev.type === 'game_over') && ev.players || []) {
+    if (p.set_bonus === undefined) continue;
+    let usual = 0; for (const g of Object.values(G.board.groups)) if (g.members.every((m) => p.properties.includes(m))) usual += g.bonus;
+    if (usual) return p.set_bonus / usual;
+  }
+  return 1;
 }
 function completeSets(name) {
   return Object.entries(G.board.groups).filter(([, g]) => g.members.every((m) => G.st.owner[m] === name)).map(([k]) => k);
 }
 function propValue(name) { return G.st.pl[name].props.reduce((a, i) => a + (sq(i).price || 0), 0); }
 function scoreOf(name) { return G.st.pl[name].cash + propValue(name) + bonusOf(name); }
+/* what a deal would do to the two scores, by the rules of the game (cash + list prices + set bonuses). The agents are
+   not told. null when somebody would give what they do not have */
+function dealDelta(deal, from, to) {
+  const o = G.st.owner, give = deal.give || [], get = deal.get || [], cash = (deal.get_cash || 0) - (deal.give_cash || 0);
+  if (!G.st.pl[from] || !G.st.pl[to] || give.some((i) => o[i] !== from) || get.some((i) => o[i] !== to)) return null;
+  const after = { ...o }; give.forEach((i) => { after[i] = to; }); get.forEach((i) => { after[i] = from; });
+  const worth = (n, own) => Object.entries(own).reduce((s, [i, p]) => s + (p === n ? sq(+i).price || 0 : 0), 0)
+    + Object.values(G.board.groups).reduce((s, g) => s + (g.members.every((m) => own[m] === n) ? Math.round(g.bonus * G.bonusK) : 0), 0);
+  return [cash + worth(from, after) - worth(from, o), -cash + worth(to, after) - worth(to, o)];
+}
 function ranks() {
   const sorted = [...G.players].sort((a, b) => scoreOf(b) - scoreOf(a));
   const r = {};
@@ -392,6 +416,8 @@ function buildBoard() {
   const board = $('#board');
   board.querySelectorAll('.tile, .pawn').forEach((e) => e.remove());
   G.tiers = computeTiers();
+  placeParts();
+  if (T.on) { townBoard(); return; }
   for (const s of G.board.squares) {
     const [r, c] = gridPos(s.i);
     const side = sideOf(s.i);
@@ -422,9 +448,10 @@ function describeSquare(s) {
   if (s.kind !== 'property') return s.name;
   const g = G.board.groups[s.group];
   const rent = s.by_count ? `rent ${s.rents.join(' / ')} (by stations owned)` : `rent ${s.rent} (x2 with the whole set)`;
-  return `${s.name} · ${groupName(s.group)} · $${s.price} · ${rent} · set bonus +$${g.bonus}`;
+  return `${s.name} · ${groupName(s.group)} · $${s.price} · ${rent} · set bonus +$${Math.round(g.bonus * G.bonusK)}`;
 }
 function renderOwners(popIndex) {
+  if (T.on) return;
   for (const s of G.board.squares) {
     if (s.kind !== 'property') continue;
     const tile = document.getElementById(`sq${s.i}`);
@@ -477,6 +504,7 @@ function pawnSpot(pos, k, n) {
   return [spread, 0.28];
 }
 function positionPawns(instant) {
+  if (T.on) return;
   const byTile = {};
   // a pawn's glide must be shorter than one step, or it cuts across the board at high speed
   const glide = instant ? '0ms' : `${Math.round(Math.min(140, 100 / G.speed))}ms`;
@@ -512,6 +540,7 @@ function animateMove(name, start, steps) {
 function clearMoves() { G.moveTimers.forEach(clearTimeout); G.moveTimers = []; G.pawnPos = {}; }
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 function renderDice(dice, total, animate) {
+  if (T.on) return;
   const box = $('#dice'); box.innerHTML = '';
   const faces = dice && dice.length === 2 ? dice : null;
   if (!faces) {
@@ -537,7 +566,8 @@ function renderPlayers() {
     const top = h('div', 'pcard-top');
     const av = tok(h('div', 'avatar', letterOf(n)), n);
     const nameBox = h('div');
-    nameBox.appendChild(h('div', 'pname', n));
+    const pname = h('div', 'pname', n); if (T.on) pname.append(h('span', 'animal', animalOf(n)));
+    nameBox.appendChild(pname);
     nameBox.appendChild(h('div', 'rank', p.bankrupt ? '✖' : t('rankN', { n: r[n] })));
     const score = h('div', 'score');
     score.appendChild(h('b', null, String(scoreOf(n))));
@@ -546,16 +576,27 @@ function renderPlayers() {
     top.append(av, nameBox, spark, score);
     card.appendChild(top);
     const items = visibleCandles(n);
-    if (items.length) miniCandles(spark, items, { width: 96, height: 30, baseline: 1500, slots: Math.max(G.rollIdx.length, 10) });
+    if (items.length) miniCandles(spark, items, { width: T.on ? 58 : 96, height: 30, baseline: 1500, slots: Math.max(G.rollIdx.length, 10) });
+    if (M.id) {
+      const b = h('button', 'note-chip', bookShort(n)); b.type = 'button'; b.onclick = () => openNotes(seatOf(n)); b.title = `${bookLabel(n)}\n${t('clickBook')}`;
+      nameBox.lastChild.append(b);
+    }
     const props = h('div', 'props');
     const sets = completeSets(n);
-    [...p.props].sort((a, b) => a - b).forEach((i) => {
+    if (T.on) {                         // in the town colour means "who": the districts are named, and a full one takes the owner's colour
+      Object.entries(G.board.groups).forEach(([g, { members }]) => {
+        const mine = members.filter((m) => G.st.owner[m] === n), all = mine.length === members.length; if (!mine.length) return;
+        const c = h('span', `gset${all ? ' full' : ''}`); c.append(groupSign(g), `${groupName(g)} ${mine.length}/${members.length}`); if (all) tok(c, n);
+        c.title = mine.map((m) => sq(m).name).join('\n'); props.append(c);
+      });
+      card.append(props);
+    } else [...p.props].sort((a, b) => a - b).forEach((i) => {
       const chip = propChip(i);
       if (sets.includes(sq(i).group)) chip.classList.add('set');
       props.appendChild(chip);
     });
-    card.appendChild(props);
-    if (sets.length) {
+    if (!T.on) card.appendChild(props);
+    if (sets.length && !T.on) {
       card.appendChild(h('div', 'sets', `★ ${t('sets', { list: sets.map(groupName).join(', ') })}`));
     }
     if (G.st.thinking === n && G.live && G.idx >= G.events.length) card.appendChild(h('div', 'badge-think', t('thinkingBadge')));
@@ -568,10 +609,13 @@ function floatDelta(name, delta) {
   const f = h('div', `delta-float ${delta > 0 ? 'up' : 'down'}`, `${delta > 0 ? '+' : '−'}$${Math.abs(delta)}`);
   card.appendChild(f); setTimeout(() => f.remove(), 1300);
 }
+/* the sign of a district, the same as on the road of the town */
+function groupSign(g) { const svg = svgEl('svg', { viewBox: '0 0 24 24', class: 'gsign', 'aria-hidden': 'true' }); svgEl('path', { d: T.s.signOf(g), 'fill-rule': 'evenodd' }, svg); return svg; }
 function propChip(i) {
   const s = sq(i); const c = h('span', 'prop');
   const sw = setGroup(h('i'), s.group);
   c.append(sw, document.createTextNode(s.name)); c.title = describeSquare(s);
+  if (T.on) c.prepend(groupSign(s.group));      // in the town a district has a sign instead of a colour
   return c;
 }
 function sideNodes(props, cash) {
@@ -589,7 +633,7 @@ function logAdd(text, cls, idx, turn) {
   li.onclick = () => seekTo(idx + 1);
   $('#log').appendChild(li);
 }
-function scrollLog() { const l = $('#log'); l.scrollTop = l.scrollHeight; }
+function scrollLog() { const l = $('#log'); if (!$('#tabLog').hidden) l.scrollTop = l.scrollHeight; }
 
 /* ------------------------------------------------------------------ feed */
 function feedAdd(node) {
@@ -597,7 +641,7 @@ function feedAdd(node) {
   f.appendChild(node);
   while (f.children.length > 140) f.removeChild(f.firstChild);
 }
-function scrollFeed() { const f = $('#feed'); f.scrollTop = f.scrollHeight; }
+function scrollFeed() { const f = $(T.on ? '#tabTalk' : '#feed'); if (!f.hidden) f.scrollTop = f.scrollHeight; }
 function avatar(name) { return tok(h('div', 'avatar', letterOf(name)), name); }
 function noteLine(parts) {
   const n = h('div', 'note');
@@ -640,12 +684,19 @@ function sayNode(ev) {
     const a = h('span'); a.appendChild(idea ? sideNodes(ev.deal.get, ev.deal.get_cash) : sideNodes(ev.deal.give, ev.deal.give_cash)); d.appendChild(a);
     d.appendChild(h('span', 'k', idea ? t('offers') : t('gets')));
     const b = h('span'); b.appendChild(idea ? sideNodes(ev.deal.give, ev.deal.give_cash) : sideNodes(ev.deal.get, ev.deal.get_cash)); d.appendChild(b);
+    const dd = !idea && ev.target ? dealDelta(ev.deal, ev.player, ev.target) : null;
+    if (dd) {
+      const c = h('span', 'dd'); c.title = t('ifDoneTip');
+      [ev.player, ev.target].forEach((n, i) => { const x = h('span', `chg ${dd[i] > 0 ? 'up' : dd[i] < 0 ? 'down' : ''}`); x.append(avatarInline(n), document.createTextNode(signed(dd[i]))); c.append(x); });
+      d.append(h('span', 'k', t('ifDone')), c);
+    }
     body.appendChild(d);
   }
   wrap.appendChild(body);
   return wrap;
 }
 function showBanner(ev, ms) {
+  hideCard();
   const b = $('#banner'); b.innerHTML = '';
   b.appendChild(h('h3', null, t('tradeTitle')));
   const sides = h('div', 'sides');
@@ -658,10 +709,11 @@ function showBanner(ev, ms) {
   };
   sides.append(side(ev.initiator, ev.get_props, ev.get_cash, ev.initiator_delta), h('div', null, '⇄'),
     side(ev.target, ev.give_props, ev.give_cash, ev.target_delta));
-  b.appendChild(sides); b.hidden = false;
-  clearTimeout(showBanner.timer); showBanner.timer = setTimeout(() => { b.hidden = true; }, ms);
+  b.appendChild(sides); b.hidden = false; makeRoom();
+  clearTimeout(showBanner.timer); showBanner.timer = setTimeout(() => { b.hidden = true; makeRoom(); }, ms);
 }
 function glow(indices, ms) {
+  if (T.on) return;
   indices.forEach((i) => {
     const tile = document.getElementById(`sq${i}`); if (!tile) return;
     tile.classList.add('glow'); setTimeout(() => tile.classList.remove('glow'), ms);
@@ -669,7 +721,9 @@ function glow(indices, ms) {
 }
 function renderThinking() {
   const old = document.getElementById('thinkingRow'); if (old) old.remove();
-  if (!(G.live && G.live.running && G.st.thinking && G.idx >= G.events.length)) return;
+  const on = G.live && G.live.running && G.st.thinking && G.idx >= G.events.length;
+  if (T.on) { const d = h('span', 'dots'); d.append(h('i'), h('i'), h('i')); T.s.think(on && BUBBLES ? seatOf(G.st.thinking) : -1, d); }
+  if (!on) return;
   const row = h('div', 'thinking'); row.id = 'thinkingRow';
   row.append(avatar(G.st.thinking), document.createTextNode(t('thinkingNow', { p: G.st.thinking })));
   const dots = h('span', 'dots'); dots.append(h('i'), h('i'), h('i')); row.appendChild(dots);
@@ -683,6 +737,8 @@ function applyEvent(ev, idx, mode) {
   const anim = mode === 'anim';
   const feed = mode !== 'silent';
   const turn = ev.turn;
+  // how long this event stays on screen: the full time, or what the highlights plan gives it (match.js)
+  const time = (full) => (anim && G.plan && G.plan[idx] !== undefined ? G.plan[idx] : full);
   switch (ev.type) {
     case 'info':
       if (ev.turns) G.totalTurns = ev.turns;
@@ -696,8 +752,9 @@ function applyEvent(ev, idx, mode) {
         });
       }
       logAdd(t('dealt'), '', idx, 0);
-      if (anim) renderOwners();
-      return 1800;
+      const ms = time(T.on ? 2600 : 1800);
+      if (anim) { stageNote(roundIntro()); if (T.on) T.s.deal(G.players.map((n) => (ev.hands || {})[n] || []), ms * 0.8); else renderOwners(); }
+      return ms;
     }
     case 'standings':
       for (const p of ev.players || []) {
@@ -712,7 +769,7 @@ function applyEvent(ev, idx, mode) {
       const p = st.pl[ev.player];
       const steps = ((ev.end - ev.start) + 40) % 40 || ev.total || 0;
       if (ev.passed_start) p.cash += 200;
-      p.pos = ev.end;
+      p.pos = ev.end; st.dice = ev.dice || null;
       (st.land[ev.end] = st.land[ev.end] || []).push('land');
       const diceText = ev.dice ? `${ev.dice[0]}+${ev.dice[1]}` : String(ev.total);
       if (feed) {
@@ -725,28 +782,39 @@ function applyEvent(ev, idx, mode) {
       }
       logAdd(`${t('rolled', { p: ev.player, dice: diceText })} → ${sqName(ev.end)}`, 'roll', idx, turn);
       if (anim) {
-        renderDice(ev.dice, ev.total, true);
-        animateMove(ev.player, ev.start, steps);
+        const ms = time(650 + steps * 110);
+        if (T.on) {
+          hideCard(); $('#banner').hidden = true;
+          stageNote(`${t('rolled', { p: ev.player, dice: diceText })} → ${sqName(ev.end)}`, ms);
+          T.s.roll({ i: seatOf(ev.player), from: ev.start, to: ev.end, dice: ev.dice, ms, name: sq(ev.end).kind === 'property' ? sq(ev.end).name : '', follow: $('#stage').clientWidth < 700 });
+          if (ev.passed_start && ms > 600) T.s.bonus(seatOf(ev.player), 200);
+        } else { renderDice(ev.dice, ev.total, true); animateMove(ev.player, ev.start, steps); }
         if (ev.passed_start) setTimeout(() => floatDelta(ev.player, 200), 200);
-        return 650 + steps * 110;
+        return ms;
       }
       if (G.mode !== 'quiet-log') renderDice(ev.dice, ev.total, false);
       return 0;
     }
     case 'buy': {
+      const had = T.on && anim ? setsNow() : null, ms = time(600);
       const p = st.pl[ev.player]; p.cash -= ev.price; giveProp(ev.square, ev.player);
       markLanding(ev.square, 'buy');
       logAdd(t('bought', { p: ev.player, sq: sq(ev.square).name, price: ev.price }), '', idx, turn);
       if (anim) { renderOwners(ev.square); floatDelta(ev.player, -ev.price); flashTile(ev.square, 'flash-buy'); }
-      return 600;
+      if (had) {
+        stageNote(t('bought', { p: ev.player, sq: sq(ev.square).name, price: ev.price }), ms);
+        T.s.buy({ i: seatOf(ev.player), sq: ev.square, price: ev.price, ms }); townSets(had);
+      }
+      return ms;
     }
     case 'pass_buy':
       logAdd(t('passedBuy', { p: ev.player, sq: sq(ev.square).name }), '', idx, turn);
-      return 250;
+      return time(250);
     case 'cant_afford':
       if (feed) feedAdd(noteLine([t('cantAfford', { p: ev.player, sq: sq(ev.square).name, price: ev.price })]));
       logAdd(t('cantAfford', { p: ev.player, sq: sq(ev.square).name, price: ev.price }), 'bad', idx, turn);
-      return 500;
+      if (anim) stageNote(t('cantAfford', { p: ev.player, sq: sq(ev.square).name, price: ev.price }), time(500));
+      return time(500);
     case 'pay': {
       st.pl[ev.player].cash -= ev.amount;
       if (ev.to && st.pl[ev.to]) st.pl[ev.to].cash += ev.amount;
@@ -758,7 +826,8 @@ function applyEvent(ev, idx, mode) {
       if (feed) { const n = noteLine([text]); n.classList.add('pay'); feedAdd(n); }
       logAdd(text, '', idx, turn);
       if (anim) { floatDelta(ev.player, -ev.amount); if (ev.to) floatDelta(ev.to, ev.amount); flashTile(where, 'flash-pay'); }
-      return 700;
+      if (anim && T.on) { stageNote(text, time(700)); T.s.pay({ i: seatOf(ev.player), to: ev.to ? seatOf(ev.to) : -1, amount: ev.amount, ms: time(700) }); }
+      return time(700);
     }
     case 'ask':
       st.thinking = ev.player;
@@ -773,16 +842,19 @@ function applyEvent(ev, idx, mode) {
       }
       const showThought = $('#thoughts').checked;
       const chars = (ev.talk || '').length + (showThought ? (ev.thought || '').length : 0);
-      if (ev.decision === 'buy') return 700 + Math.min(chars * 12, 2500);
-      if (ev.decision === 'open' && ev.kind === 'PASS') return 700 + Math.min(chars * 12, 2500);
-      return 1300 + Math.min(chars * 24, 7000);
+      const brief = ev.decision === 'buy' || (ev.decision === 'open' && ev.kind === 'PASS');
+      const ms = time(brief ? 700 + Math.min(chars * 12, 2500) : 1300 + Math.min(chars * 24, 7000));
+      if (anim && T.on) townSay(ev, ms);
+      return ms;
     }
     case 'negotiation_end':
       if (ev.outcome === 'declined') return 0;
       if (feed && ev.outcome !== 'deal') feedAdd(h('div', 'outcome', t(`out_${ev.outcome}`)));
       if (ev.outcome !== 'deal') logAdd(`${ev.player}: ${t(`out_${ev.outcome}`)}`, '', idx, turn);
-      return 500;
+      if (anim && ev.outcome !== 'deal') stageNote(`${ev.player}: ${t(`out_${ev.outcome}`)}`, time(500));
+      return time(500);
     case 'trade': {
+      const had = T.on && anim ? setsNow() : null, ms = time(3000);
       const a = st.pl[ev.initiator], b = st.pl[ev.target];
       a.cash += ev.get_cash - ev.give_cash; b.cash += ev.give_cash - ev.get_cash;
       ev.give_props.forEach((i) => giveProp(i, ev.target));
@@ -790,15 +862,21 @@ function applyEvent(ev, idx, mode) {
       if (feed) feedAdd(h('div', 'outcome deal', `${t('out_deal')} · ${ev.initiator} ${ev.initiator_delta >= 0 ? '+' : ''}${ev.initiator_delta} / ${ev.target} ${ev.target_delta >= 0 ? '+' : ''}${ev.target_delta}`));
       logAdd(t('traded', { a: ev.initiator, b: ev.target }), 'trade', idx, turn);
       if (anim) {
-        const ms = 2800 / G.speed + 400;
-        showBanner(ev, ms); glow([...ev.give_props, ...ev.get_props], ms); renderOwners();
+        const long = (ms - 200) / G.speed + 400;
+        if (ms >= 1500) { showBanner(ev, long); glow([...ev.give_props, ...ev.get_props], long); }
+        renderOwners();
         floatDelta(ev.initiator, ev.get_cash - ev.give_cash); floatDelta(ev.target, ev.give_cash - ev.get_cash);
       }
-      return 3000;
+      if (had) {
+        stageNote(t('traded', { a: ev.initiator, b: ev.target }), ms);
+        T.s.trade({ a: seatOf(ev.initiator), b: seatOf(ev.target), give: ev.give_props, get: ev.get_props, giveCash: ev.give_cash, getCash: ev.get_cash, da: ev.initiator_delta, db: ev.target_delta, ms });
+        townSets(had);
+      }
+      return ms;
     }
     case 'trade_refused':
       logAdd(`✖ ${ev.reason}`, 'bad', idx, turn);
-      return 300;
+      return time(300);
     case 'bankrupt': {
       const p = st.pl[ev.player];
       (ev.properties || []).forEach((i) => giveProp(i, ev.to || null));
@@ -806,6 +884,8 @@ function applyEvent(ev, idx, mode) {
       p.cash = 0; p.bankrupt = true;
       if (feed) feedAdd(h('div', 'outcome', `💥 ${t('bankrupt', { p: ev.player })}`));
       logAdd(t('bankrupt', { p: ev.player }), 'bad', idx, turn);
+      if (anim) stageNote(t('bankrupt', { p: ev.player }));
+      if (anim && T.on) T.s.ruin(seatOf(ev.player), 1600);
       return 1600;
     }
     case 'game_over':
@@ -816,7 +896,19 @@ function applyEvent(ev, idx, mode) {
       rebuildOwners();
       st.winner = ev.winner; st.reason = ev.reason; st.over = true; st.thinking = null;
       logAdd(ev.winner ? t('winner', { p: ev.winner }) : (ev.reason === 'stopped_early' ? t('stoppedEarly') : t('draw')), 'trade', idx, turn);
-      if (anim) setTimeout(showOver, 900);
+      if (anim && T.on) { hideCard(); if (ev.winner) T.s.win(seatOf(ev.winner)); }
+      if (M.id) {                       // a match goes on: the notebooks are next
+        if (anim && ev.winner) stageNote(t('nEnd', { n: M.round + 1, p: ev.winner, s: scoreOf(ev.winner) }));
+        return 2600;
+      }
+      if (anim) setTimeout(showOver, T.on ? 1600 : 900);
+      return 0;
+    case 'rewrite':                     // the end of a round of a match: everyone rewrites its notebook (match.js)
+      applyRewrite(anim, feed, time(PACE === 'best' ? 7600 : 11000));
+      logAdd(t('rewriteHead'), 'trade', idx, 0);
+      return PACE === 'best' ? 7600 : 11000;
+    case 'match_over':
+      if (anim) setTimeout(showOver, 600);
       return 0;
     case 'error':
       logAdd(t('error', { msg: ev.message }), 'bad', idx, turn);
@@ -874,46 +966,54 @@ function visibleCandles(n) {
 }
 function renderGameChart(force) {
   if ($('#tabChart').hidden || $('#table').hidden) return;
+  const mk = `${M.id}|${M.table}|${M.id ? roundsDone() : 0}|${LANG}`;
+  if (force || mk !== G.matchKey) { G.matchKey = mk; renderMatchChart(); }
   const rows = G.players.map((n) => ({ name: n, short: letterOf(n), tok: tokIdx(n), color: 'var(--ink)', items: visibleCandles(n) }));
   const key = `${rollsDone()}|${rows.map((r) => { const l = r.items[r.items.length - 1]; return l ? `${l.c}/${l.h}/${l.l}` : ''; }).join(',')}|${LANG}`;
   if (!force && key === G.chartKey) return;
   G.chartKey = key;
   multiCandles($('#gameChart'), {
-    rows, slots: Math.max(G.rollIdx.length, G.totalTurns || 0, 10), start: 1500, rowH: Math.max(40, Math.min(64, Math.floor(260 / Math.max(1, rows.length)))),
+    rows, slots: Math.max(G.rollIdx.length, G.totalTurns || 0, 10), start: 1500, rowH: M.id ? chartRow() : Math.max(40, Math.min(64, Math.floor(260 / Math.max(1, rows.length)))),
     current: rollsDone() - 1, tipTitle: (k) => t('rollN', { n: k + 1 }),
     onPick: (k) => { pause(true); seekRoll(Math.min(k + 1, G.rollIdx.length)); },
   });
 }
 function setSideTab(tab) {
   document.querySelectorAll('.side-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  $('#tabChart').hidden = tab !== 'chart'; $('#tabLog').hidden = tab !== 'log';
+  $('#tabChart').hidden = tab !== 'chart'; $('#tabLog').hidden = tab !== 'log'; $('#tabTalk').hidden = tab !== 'talk';
   localStorage.setItem('dealtable.tab', tab);
-  if (tab === 'chart') renderGameChart(true); else scrollLog();
+  if (tab === 'chart') renderGameChart(true); else if (tab === 'talk') scrollFeed(); else scrollLog();
 }
 
 /* ------------------------------------------------------------------ playback */
 function afterApply(instant) {
   if (G.seriesLen !== G.events.length) computeSeries();
-  renderOwners(); positionPawns(instant); renderPlayers(); updateHead(); updateScrub(); renderThinking(); updateMeta();
+  if (T.on) syncTown(!instant); else { renderOwners(); positionPawns(instant); }
+  renderPlayers(); updateHead(); updateScrub(); renderThinking(); updateMeta();
   renderGameChart();
   scrollFeed(); scrollLog();
 }
 function updateHead() {
-  const st = G.st;
+  const st = G.st; renderGauge();
+  $('#stageRound').textContent = M.id ? t('roundOf', { n: M.round + 1, all: M.gens.length }) : '';
   const rc = $('#rollCount'); rc.innerHTML = '';
   if (!st.turn) { rc.textContent = t('beforeStart'); return; }
   rc.textContent = G.totalTurns ? t('rollOf', { n: st.turn, total: G.totalTurns }) : t('rollN', { n: st.turn });
   if (st.current) rc.appendChild(h('small', null, st.current));
 }
 function updateScrub() {
-  const s = $('#scrub');
+  if (M.id) { updateMatchScrub(); return; }
+  const s = $('#scrub'); $('#rounds').hidden = true;
   const done = G.rollIdx.filter((i) => i < G.idx).length;
   s.max = String(G.rollIdx.length); s.value = String(done);
   $('#scrubLabel').textContent = `${done} / ${G.totalTurns || G.rollIdx.length}`;
 }
 function updatePlayBtn() { $('#playBtn').textContent = G.playing ? '⏸' : '▶'; }
 function play() {
-  if (G.idx >= G.events.length && !(G.live && G.live.running)) seekTo(0);
+  if (G.idx >= G.events.length && !(G.live && G.live.running)) {
+    if (M.id) { G.playing = true; G.userPaused = false; updatePlayBtn(); $('#overlay').hidden = true; loadRound(lastRound() ? 0 : M.round + 1, { turn: true }); return; }
+    seekTo(0);
+  }
   G.playing = true; G.userPaused = false; updatePlayBtn(); $('#overlay').hidden = true; tick();
 }
 function pause(byUser) { G.playing = false; if (byUser) G.userPaused = true; clearTimeout(G.timer); updatePlayBtn(); }
@@ -922,6 +1022,7 @@ function tick() {
   if (!G.playing) return;
   if (G.idx >= G.events.length) {
     if (G.live && G.live.running) { renderThinking(); renderPlayers(); G.timer = setTimeout(tick, 300); return; }
+    if (M.id && !lastRound()) { loadRound(M.round + 1, { turn: true }); return; }
     G.playing = false; updatePlayBtn(); return;
   }
   const i = G.idx++;
@@ -931,6 +1032,7 @@ function tick() {
 }
 function stepOnce() {
   pause(true);
+  if (M.id && G.idx >= G.events.length && !lastRound()) { loadRound(M.round + 1, { turn: true }); return; }
   // step to the next event that shows something
   while (G.idx < G.events.length) {
     const i = G.idx++;
@@ -944,10 +1046,11 @@ function resetTable() {
   G.st = freshState();
   $('#feed').innerHTML = ''; $('#log').innerHTML = '';
   $('#banner').hidden = true; $('#overlay').hidden = true;
-  renderDice(null, null, false);
+  renderDice(null, null, false); hideCard(); $('#stageNote').textContent = '';
   if (G.note) { const n = h('div', 'note-banner', `⚠ ${G.note}`); $('#feed').appendChild(n); }
 }
 function seekTo(target) {
+  M.seq++;                       // whatever was on its way (the next round) is called off
   const wasPlaying = G.playing; pause();
   resetTable();
   const quietUntil = Math.max(0, target - 160);
@@ -966,10 +1069,13 @@ function addEvents(list) {
     if (ev.type === 'info' && ev.turns) G.totalTurns = ev.turns;
     G.events.push(ev);
   }
+  G.bonusK = bonusFactor(G.events);
 }
 function showOver() {
-  if (!G.st.over) return;
+  if (!G.st.over || $('#table').hidden) return;
   const st = G.st;
+  $('#overFacts').innerHTML = ''; $('#overLearn').hidden = true; $('#overLobby').textContent = t(M.id ? 'ctaRun' : 'lobby');
+  if (M.id && M.gens.length > 1) { const table = $('#finalTable'); table.innerHTML = ''; matchSummary(table); $('#overlay').hidden = false; return; }
   $('#overTitle').textContent = st.winner ? t('winner', { p: st.winner })
     : (st.reason === 'stopped_early' ? t('stoppedEarly') : t('draw'));
   const table = $('#finalTable'); table.innerHTML = '';
@@ -992,33 +1098,41 @@ function avatarInline(n) { const a = h('span', 'chip-score'); a.appendChild(tok(
 function setupTable(boardName, players) {
   G.board = G.boards[boardName] || G.boards.city20;
   G.players = players;
-  G.events = []; G.rollIdx = []; G.idx = 0; G.totalTurns = null; G.tokens = 0; G.note = null;
-  G.series = null; G.seriesLen = -1; G.chartKey = null;
+  emptyTimeline();
+  T.keep = 0; showView('table');
+  buildBoard(); resetTable(); afterApply(true); tableOptions();
+}
+function emptyTimeline() {
+  G.events = []; G.rollIdx = []; G.idx = 0; G.totalTurns = null; G.tokens = 0; G.note = null; G.bonusK = 1; G.plan = null;
+  G.series = null; G.seriesLen = -1; G.chartKey = null; G.matchKey = null;
   G.st = freshState();
-  showView('table');
-  buildBoard(); resetTable(); afterApply();
+}
+// a saved game's record; `after`: what a match adds at its end
+function takeTimeline(data, after) {
+  emptyTimeline();
+  G.note = data.rebuilt || null;
+  G.totalTurns = data.settings && data.settings.turns ? data.settings.turns : null;
+  addEvents([...(data.timeline || []), ...(after || [])]);
+  G.tokens = data.meta.tokens || 0;
+  resetTable();
 }
 async function openReplay(id) {
-  stopLivePolling();
-  let data;
-  try { data = await api(`/api/game?id=${encodeURIComponent(id)}`); } catch (e) { toast(t('error', { msg: e.message })); showLobby(); return; }
+  stopLivePolling(); leaveMatch();
+  const hash = location.hash, op = ++M.open; let data;
+  try { [data] = await Promise.all([api(`/api/game?id=${encodeURIComponent(id)}`), townReady()]); } catch (e) { toast(t('error', { msg: e.message })); showLobby(); return; }
+  if (location.hash !== hash || op !== M.open) return;
   G.live = null;
   G.meta = { kind: 'replay', ...data.meta, settings: data.settings };
   setupTable(data.meta.board, data.meta.players);
-  G.note = data.rebuilt || null;
-  G.totalTurns = data.settings && data.settings.turns ? data.settings.turns : null;
-  addEvents(data.timeline || []);
-  if (G.note) resetTable();
-  G.tokens = data.meta.tokens || 0;
+  takeTimeline(data);
   $('#liveDot').hidden = true; $('#stopLive').hidden = true;
   afterApply(true);
-  if (G.startAt) { seekRoll(Math.min(G.startAt, G.rollIdx.length)); G.startAt = null; }
-  play();
+  if (G.startAt) { seekRoll(Math.min(G.startAt, G.rollIdx.length)); G.startAt = null; play(); } else await openTown(++M.seq);
 }
 async function openLive(id, params) {
-  stopLivePolling();
+  stopLivePolling(); leaveMatch();
   let first;
-  try { first = await api(`/api/live?id=${encodeURIComponent(id)}&since=0`); } catch (e) { toast(t('error', { msg: e.message })); showLobby(); return; }
+  try { [first] = await Promise.all([api(`/api/live?id=${encodeURIComponent(id)}&since=0`), townReady()]); } catch (e) { toast(t('error', { msg: e.message })); showLobby(); return; }
   const p = first.params || params || {};
   const names = Array.from({ length: p.players || 4 }, (_, i) => `Agent ${String.fromCharCode(65 + i)}`);
   G.meta = { kind: 'live', id, ...p };
@@ -1061,6 +1175,7 @@ function updateMeta() {
   if (!m || $('#table').hidden) return;
   const parts = [];
   if (m.kind === 'live') parts.push(`<b>${t('live')}</b>`);
+  else if (m.kind === 'match') parts.push(`<b>${esc(M.data.summary.label)}</b> · ${t('tableN', { n: M.tables[M.table] + 1 })}`);
   else parts.push(`<b>${esc(m.source)}</b> · ${esc(m.label)}`);
   parts.push(esc(G.board.layout));
   const model = m.model || (m.settings && m.settings.model);
@@ -1076,9 +1191,9 @@ function esc(s) { return String(s === undefined || s === null ? '' : s).replace(
 /* ------------------------------------------------------------------ lobby */
 // one of the three pages: 'lobby' (overview), 'runView' (RSI market), 'table' (a game)
 function showView(name) {
-  if (name !== 'table') { pause(); stopLivePolling(); clearMoves(); G.live = null; G.meta = null; $('#overlay').hidden = true; $('#gameMeta').innerHTML = ''; }
+  if (name !== 'table') { pause(); stopLivePolling(); clearMoves(); leaveMatch(); G.live = null; G.meta = null; $('#overlay').hidden = true; if (T.on) { T.s.settle(); T.s.noPins(); } $('#gameMeta').innerHTML = ''; }
   ['lobby', 'runView', 'table', 'adminView'].forEach((v) => { $(`#${v}`).hidden = v !== name; });
-  document.body.dataset.view = name;
+  document.body.dataset.view = name; document.body.classList.toggle('town-on', T.on && name === 'table');
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on',
     (a.dataset.nav === 'home' && name === 'lobby' && location.hash !== '#games') || (a.dataset.nav === 'market' && name === 'runView')
     || (a.dataset.nav === 'games' && (name === 'table' || location.hash === '#games'))
@@ -1095,26 +1210,39 @@ let GAMES = [];
 async function loadGames() {
   try { GAMES = (await api('/api/games')).games; } catch (e) { GAMES = []; }
   renderGames();
-  const latest = GAMES.find((g) => g.has_timeline) || GAMES[0];
-  $('#ctaGame').hidden = !latest;
-  if (latest) $('#ctaGame').href = `#replay=${encodeURIComponent(latest.id)}`;
 }
 function renderGames() {
   const box = $('#gameList'); box.innerHTML = '';
+  R.runs.forEach((r) => box.appendChild(matchRow(r)));
+  const single = GAMES.filter((g) => !RUN_GAME.test(g.id));
+  if (!single.length && R.runs.length) return;
   if (!GAMES.length) { box.appendChild(h('div', 'empty', t('noGames'))); return; }
   const groups = {};
-  GAMES.forEach((g) => { (groups[g.source] = groups[g.source] || []).push(g); });
+  if (R.runs.length) box.appendChild(h('div', 'cap singles', t('singles')));
+  single.forEach((g) => { (groups[g.source] = groups[g.source] || []).push(g); });
   const order = Object.keys(groups).sort((a, b) => Math.max(...groups[b].map((g) => g.mtime)) - Math.max(...groups[a].map((g) => g.mtime)));
   order.forEach((src, k) => {
     const list = groups[src];
     if (src !== 'logs') list.sort((a, b) => a.label.localeCompare(b.label));
-    const det = h('details', 'group'); if (k < 2) det.open = true;
+    const det = h('details', 'group'); if (k < 2 && !R.runs.length) det.open = true;
     const sum = h('summary');
     sum.append(h('span', 'group-name', src), h('span', 'group-sub', `${t('games', { n: list.length })} · ${list[0].board}`));
     det.appendChild(sum);
     list.forEach((g) => det.appendChild(gameRow(g)));
     box.appendChild(det);
   });
+}
+// one match = one self-improvement run, all its rounds
+function matchRow(r) {
+  const row = h('div', 'game-row'), a = h('div'), b = h('div', 'muted'), c = h('div', 'scores');
+  a.append(h('div', 'strong', r.label), h('div', 'muted', r.started || ''));
+  b.append(document.createTextNode(t('runMeta', { g: r.generations, n: r.games_per_gen ?? '?', r: r.turns ?? '?' })), h('div', null, r.model || t('bots')));
+  const last = (r.lineages || []).map((n) => { const s = (r.per_lineage || {})[n] || []; return [n, s.length ? Math.round(s[s.length - 1].mean) : null]; }).filter((x) => x[1] !== null);
+  const top = Math.max(...last.map((x) => x[1]));
+  last.forEach(([n, v]) => { const chip = h('span', `chip-score${v === top ? ' win' : ''}`); chip.append(tok(h('i'), n), document.createTextNode(`${letterOf(n)} ${v}`)); c.appendChild(chip); });
+  c.title = t('lastRoundAvg');
+  const btn = replayBtn(replayHref(r.id), t('watch'), 'small');
+  row.append(a, b, c, btn); return row;
 }
 function gameRow(g) {
   const row = h('div', 'game-row');
@@ -1132,8 +1260,7 @@ function gameRow(g) {
     c.appendChild(chip);
   });
   if (!g.has_timeline) { const r = h('span', 'muted', `· ${t('rebuilt')}`); r.title = t('rebuiltTip'); c.appendChild(r); }
-  const btn = h('a', 'ghost small', `${t('watch')} ▸`);
-  btn.href = `#replay=${encodeURIComponent(g.id)}`;
+  const btn = replayBtn(`#replay=${encodeURIComponent(g.id)}`, t('watch'), 'small');
   row.append(a, b, c, btn);
   return row;
 }
@@ -1202,19 +1329,22 @@ function route() {
     openRun(decodeURIComponent(run[1]), opts);
     return;
   }
-  const m = /^#(replay|live)=([^&]+)(.*)$/.exec(hash);
-  if (!m) { showLobby(hash === '#games' ? 'gamesSec' : hash === '#runs' ? 'runsSec' : null); return; }
+  const m = /^#(match|replay|live)=([^&]+)(.*)$/.exec(hash);
+  if (!m) { showLobby(hash === '#games' ? 'townBanner' : hash === '#runs' ? 'runsSec' : null); return; }
   const id = decodeURIComponent(m[2]);
   const opts = Object.fromEntries(new URLSearchParams(m[3].replace(/^&/, '')));
   if (opts.speed && $(`#speed option[value="${opts.speed}"]`)) { $('#speed').value = opts.speed; G.speed = +opts.speed; }
   G.startAt = opts.at !== undefined ? Math.max(0, +opts.at || 0) : null;
-  if (m[1] === 'replay') openReplay(id); else openLive(id);
+  const part = m[1] === 'replay' && RUN_GAME.exec(id);        // a game of a run opens its match, at that round and table
+  if (part) openMatch(part[1], { r: +part[2] + 1, t: +part[3] + 1, at: opts.at });
+  else if (m[1] === 'match') openMatch(id, opts);
+  else if (m[1] === 'replay') openReplay(id); else openLive(id);
 }
 function setLang(lang) {
   if (lang === LANG || !LANGS.includes(lang)) return;
   LANG = lang; localStorage.setItem('dealtable.lang', LANG); applyI18n(); updateCost(); renderMe();
   if ($('#loginDlg').open) openLogin();
-  if (!$('#table').hidden) { buildBoard(); seekTo(G.idx); renderGameChart(true); }
+  if (!$('#table').hidden) { buildBoard(); tableOptions(); seekTo(G.idx); renderGameChart(true); }
   else if (!$('#runView').hidden && R.data) renderRun();
   else if (!$('#adminView').hidden) renderAdmin();
   else { renderGames(); renderRunCards(); renderHero(); checkLive(); }
@@ -1232,12 +1362,24 @@ async function init() {
   $('#fBoard').addEventListener('change', () => { $('#fDeal').value = $('#fBoard').value === 'city20' ? '3' : '0'; updateCost(); });
   $('#playBtn').onclick = () => (G.playing ? pause(true) : play());
   $('#stepBtn').onclick = stepOnce;
-  $('#restartBtn').onclick = () => { seekTo(0); play(); };
-  $('#speed').onchange = () => { G.speed = +$('#speed').value; };
-  $('#scrub').oninput = () => { pause(true); seekRoll(+$('#scrub').value); };
-  $('#thoughts').onchange = () => { $('#feed').classList.toggle('hide-thoughts', !$('#thoughts').checked); };
+  $('#restartBtn').onclick = () => { if (M.id && M.round) { G.playing = true; loadRound(0, { turn: true }); } else { seekTo(0); play(); } };
+  $('#speed').onchange = () => { G.speed = +$('#speed').value; if (T.s) T.s.speed(G.speed); };
+  $('#pace').value = PACE; $('#pace').onchange = () => setPace($('#pace').value);
+  $('#tableSel').onchange = () => setTable(+$('#tableSel').value);
+  $('#viewBtn').onclick = async () => {
+    T.flat = !T.flat; localStorage.setItem('dealtable.flat', T.flat ? '1' : ''); await townReady(); buildBoard(); seekTo(G.idx);
+  };
+  $('#scrub').oninput = () => { if (M.id) scrubMatch(); else { pause(true); seekRoll(+$('#scrub').value); } };
+  $('#scrub').addEventListener('pointerdown', (e) => { M.drag = { x: e.clientX, moved: false }; });
+  window.addEventListener('pointermove', (e) => { if (M.drag && Math.abs(e.clientX - M.drag.x) > 4) M.drag.moved = true; });
+  window.addEventListener('pointerup', () => { if (M.drag) setTimeout(() => { M.drag = null; $('#scrub').blur(); }, 0); });     // give the keys (space, arrows) back to the player
+  $('#thoughts').onchange = () => { [$('#feed'), $('#stageCard'), $('#bubbles')].forEach((e) => e.classList.toggle('hide-thoughts', !$('#thoughts').checked)); makeRoom(); bubbleRoom(); };
+  $('#bubBtn').setAttribute('aria-pressed', String(BUBBLES)); $('#bubBtn').onclick = () => setBubbles(!BUBBLES);
+  $('#notesX').onclick = () => $('#notesDlg').close();
+  $('#notesDlg').addEventListener('click', (e) => { if (e.target === $('#notesDlg')) $('#notesDlg').close(); });
+  $('#notesDlg').addEventListener('close', () => { if ($('#notesDlg').dataset.resume && !$('#table').hidden) play(); });
   document.querySelectorAll('.side-tabs button').forEach((b) => { b.onclick = () => setSideTab(b.dataset.tab); });
-  setSideTab(localStorage.getItem('dealtable.tab') === 'log' ? 'log' : 'chart');
+  setSideTab({ log: 'log', talk: 'talk' }[localStorage.getItem('dealtable.tab')] || 'chart');
   $('#stopLive').onclick = async () => {
     if (!G.live || !confirm(t('confirmStop'))) return;
     await api(`/api/live/stop?id=${encodeURIComponent(G.live.id)}`, {}).catch(() => {});
@@ -1253,8 +1395,8 @@ async function init() {
   $('#aCodeOff').onclick = () => admin({ action: 'invite-off' });
   $('#loginDlg').addEventListener('click', (e) => { if (e.target === $('#loginDlg')) $('#loginDlg').close(); });
   $('#overClose').onclick = () => { $('#overlay').hidden = true; };
-  $('#overReplay').onclick = () => { $('#overlay').hidden = true; seekTo(0); play(); };
-  $('#overLobby').onclick = () => { location.hash = ''; };
+  $('#overReplay').onclick = () => { $('#overlay').hidden = true; if (M.id) { G.playing = true; loadRound(0, { turn: true }); } else { seekTo(0); play(); } };
+  $('#overLobby').onclick = () => { location.hash = M.id ? `run=${encodeURIComponent(M.id)}` : ''; };
   initRunView();
   if (STATIC && DATA_BASE) { pollData(); setInterval(pollData, 60000); }
   window.addEventListener('hashchange', () => {
@@ -1264,12 +1406,12 @@ async function init() {
   });
   window.addEventListener('resize', () => { if (!$('#table').hidden) positionPawns(true); });
   document.addEventListener('keydown', (e) => {
-    if ($('#table').hidden || $('#loginDlg').open || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if ($('#table').hidden || $('#loginDlg').open || $('#notesDlg').open || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
     if (e.code === 'Space') { e.preventDefault(); G.playing ? pause(true) : play(); }
     if (e.code === 'ArrowRight') { e.preventDefault(); stepOnce(); }
     if (e.code === 'ArrowLeft') {
       e.preventDefault(); pause(true);
-      seekRoll(Math.max(0, rollsDone() - 1));
+      if (M.id && M.round && !rollsDone()) loadRound(M.round - 1, { at: M.turns }); else seekRoll(Math.max(0, rollsDone() - 1));
     }
   });
   loadModels(); updateCost(); renderMe(); loadMe();

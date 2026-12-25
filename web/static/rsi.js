@@ -45,13 +45,32 @@ function chgNode(now, start) {
   return s;
 }
 
+/* ================================================================ the way into a replay */
+/* one look for all of them: a green button with a play sign; four paper animals peek out from behind it */
+const replayHref = (id, round, table) => `#match=${encodeURIComponent(id)}${round ? `&r=${round}` : ''}${table ? `&t=${table}` : ''}`;
+function animals(cls) {
+  const s = h('span', cls); s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = [0, 1, 2, 3].map((i) => `<svg viewBox="0 0 24 24"><use href="#an${i}"/></svg>`).join(''); return s;
+}
+function fillReplay(el, text) { el.replaceChildren(animals('peek'), h('span', null, text)); return el; }
+function replayBtn(href, text, cls = '') {
+  const a = h(href ? 'a' : 'span', `replay ${cls}`.trim()); if (href) a.href = href;
+  return fillReplay(a, text);
+}
+/* rounds of a run that have games, in order: round 1 is the first of them */
+const roundsOf = (data) => [...new Set(data.games.map((g) => g.gen))].sort((a, b) => a - b);
+
 /* ================================================================ overview: runs + hero */
 async function loadRuns() {
+  renderEntry();
   try { R.runs = (await api('/api/runs')).runs; } catch (e) { R.runs = []; }
   renderRunCards();
   renderHero();
+  renderGames();
 }
+/* the match shown first: the plain 12-round run of the picture on the banner, else the longest one */
 function featuredRun() {
+  const pick = R.runs.find((r) => r.label === 'ds_r3'); if (pick) return pick;
   const real = R.runs.filter((r) => !r.dry_run && r.generations >= 2);
   return real.length ? [...real].sort((a, b) => b.generations * b.turns - a.generations * a.turns || b.mtime - a.mtime)[0] : R.runs[0];
 }
@@ -59,10 +78,10 @@ function renderRunCards() {
   const box = $('#runCards'); box.innerHTML = '';
   if (!R.runs.length) { box.appendChild(h('div', 'empty', t('noRuns'))); return; }
   for (const run of R.runs) {
-    const card = h('a', 'run-card'); card.href = `#run=${encodeURIComponent(run.id)}`;
+    const card = h('div', 'run-card'), market = `#run=${encodeURIComponent(run.id)}`;
     const top = h('div', 'run-card-top');
     const title = h('div');
-    title.appendChild(h('div', 'run-name', run.label));
+    const name = h('a', 'run-name', run.label); name.href = market; title.appendChild(name);      // its click area is the whole card
     title.appendChild(h('div', 'muted small', `${run.started || ''} · ${run.model || t('bots')}`));
     top.appendChild(title);
     if (run.dry_run) top.appendChild(h('span', 'pill', t('dryRun')));
@@ -85,15 +104,27 @@ function renderRunCards() {
       requestAnimationFrame(() => miniCandles(chart, items, { height: 38, baseline: tm[stats[0].gen] }));
     });
     card.appendChild(grid);
-    card.appendChild(h('div', 'run-foot muted small', `${t('games', { n: run.game_count })} · ${t('tokensN', { n: fmtTokens(run.tokens || 0) })}`));
+    const go = h('div', 'run-go'), mv = h('a', 'ghost small', t('marketView')); mv.href = market;
+    if (run.game_count) go.append(replayBtn(replayHref(run.id), t('replay')));
+    go.append(mv, h('span', 'run-foot muted small', `${t('games', { n: run.game_count })} · ${t('tokensN', { n: fmtTokens(run.tokens || 0) })}`));
+    card.appendChild(go);
     box.appendChild(card);
   }
 }
+/* the two big buttons are there at once; where they lead is known when the list of runs has come.
+   The picture is fetched only for the home page, not when a link opens a match directly */
+function renderEntry() {
+  fillReplay($('#ctaGame'), t('ctaGame')); fillReplay($('#bannerGo'), t('bannerGo'));
+  const pic = $('#bannerPic'); if (!pic.src) pic.src = pic.dataset.src;
+}
 async function renderHero() {
+  renderEntry();
   const box = $('#heroChart');
   const run = featuredRun();
-  box.hidden = !run;
+  box.hidden = !run; $('#ctaGame').hidden = $('#townBanner').hidden = !run;
   if (!run) return;
+  $('#ctaGame').href = $('#townBanner').href = replayHref(run.id);
+  $('#bannerLen').textContent = t('bannerLen', { g: run.generations, m: Math.max(1, Math.round(run.generations * 1.25)) });
   $('#ctaRun').href = `#run=${encodeURIComponent(run.id)}`;
   document.querySelector('.nav a[data-nav="market"]').href = `#run=${encodeURIComponent(run.id)}`;
   const data = await getRun(run.id).catch(() => null);
@@ -151,8 +182,21 @@ function renderRun() {
     d.config.thinking ? `thinking ${d.config.thinking}` : null, t('tokensN', { n: fmtTokens(s.tokens || 0) }), s.started]
     .filter(Boolean).forEach((c) => chips.appendChild(h('span', 'pill', c)));
   if (s.dry_run) chips.appendChild(h('span', 'pill warn', t('dryRun')));
-  renderHow(); renderKpis(); renderWatch(); renderK(); renderIndicators(); renderInspector(); renderEval();
+  renderHow(); renderReplay(); renderKpis(); renderWatch(); renderK(); renderIndicators(); renderInspector(); renderEval();
 }
+/* the match as a strip: click a round to watch it. The round of the version picked below is marked. */
+function renderReplay() {
+  const d = R.data, id = d.summary.id, box = $('#runReplay'), rounds = roundsOf(d); box.innerHTML = ''; box.hidden = !rounds.length;
+  if (!rounds.length) return;
+  const words = h('div', 'rs-words'); words.append(h('b', null, t('stripT')), h('small', null, t('stripD')));
+  const row = h('div', 'rs-rounds'), it = currentItems()[R.sel];
+  rounds.forEach((g, i) => {
+    const a = h('a', `rs-round${it && it.gen === g ? ' on' : ''}`, String(i + 1)); a.href = replayHref(id, i + 1); a.dataset.gen = g;
+    a.title = t('replayRound', { n: i + 1 }); a.setAttribute('aria-label', a.title); row.append(a);
+  });
+  box.append(animals('troupe'), words, row, replayBtn(replayHref(id), t('replay'), 'light big'));
+}
+function markRound(it) { document.querySelectorAll('.rs-round').forEach((a) => a.classList.toggle('on', !!it && +a.dataset.gen === it.gen)); }
 function renderHow() {
   const box = $('#howRead'); box.innerHTML = '';
   const ul = h('ul');
@@ -233,6 +277,8 @@ function renderK() {
       const cell = h('span', 'o-cell'); cell.append(h('small', null, t(k)), h('b', null, String(Math.round(v)))); o.appendChild(cell);
     });
     o.appendChild(chgNode(it.c, it.o));
+    const k = roundsOf(R.data).indexOf(it.gen); if (k >= 0) o.appendChild(replayBtn(replayHref(R.data.summary.id, k + 1), t('replayRound', { n: k + 1 }), 'small'));
+    markRound(it);
   }
   candleChart($('#kChart'), {
     items, height: 340, selected: R.sel, lastTag: true, volLabel: (u) => t('volRung', { u }),
@@ -347,7 +393,7 @@ function gameCard(g, focus) {
     if (n === g.winner) line.appendChild(h('span', 'crown', '★'));
     bars.appendChild(line);
   });
-  row.append(left, bars, h('span', 'ghost small watch-btn', `${t('watch')} ▸`));
+  row.append(left, bars, replayBtn('', t('watch'), 'small'));
   return row;
 }
 function renderEval() {
@@ -371,7 +417,15 @@ function renderEval() {
   });
   det.appendChild(grid); box.appendChild(det);
 }
+/* the haggle on the banner plays once when it comes into view, and again when the pointer returns to it */
+function initBanner() {
+  const b = $('#townBanner'); let last = 0;
+  const go = () => { if (Date.now() - last < 5200) return; last = Date.now(); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); };
+  new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) go(); }, { threshold: 0.45 }).observe(b);
+  b.addEventListener('pointerenter', go);
+}
 function initRunView() {
+  initBanner();
   $('#howBtn').onclick = () => { const b = $('#howRead'); b.hidden = !b.hidden; $('#howBtn').classList.toggle('on', !b.hidden); };
   $('#diffToggle').onchange = () => { R.diff = $('#diffToggle').checked; renderInspector(); };
 }

@@ -67,7 +67,6 @@ def main():
         args.deal = default_deal(args.board)
     if args.seed is None:
         args.seed = random.SystemRandom().randrange(1, 10**6)
-    random.seed(args.seed)
 
     # the fields main.build_agents / build_log read
     args.scenario, args.persona_a, args.persona_b, args.show_thoughts = "none", None, None, True
@@ -75,7 +74,7 @@ def main():
     game = GameManager(names, agents=game_main.build_agents(args, names),
                        maxNegotiationTurns=args.max_negotiation_turns, showThoughts=True,
                        maxCallsPerTurn=args.max_calls_per_turn,
-                       maxTurns=None if args.hide_horizon else args.turns, board=args.board)
+                       maxTurns=None if args.hide_horizon else args.turns, board=args.board, seed=args.seed)
 
     def listen(event):
         if event["type"] == "standings":

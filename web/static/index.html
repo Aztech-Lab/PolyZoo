@@ -3,11 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deedpool</title>
+<title>PolyZoo</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231c1d21'/%3E%3Cpath d='M4.5 3.5v9M8 2.5v11M11.5 4v8' stroke='%23fff' stroke-width='1' opacity='.7'/%3E%3Crect x='3.5' y='6' width='2' height='4' rx='.5' fill='%23fff'/%3E%3Crect x='7' y='4' width='2' height='5' rx='.5' fill='%2393b4ff'/%3E%3Crect x='10.5' y='6.5' width='2' height='3.5' rx='.5' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-view="lobby">
+<!-- the four paper animals, for every button that opens a replay -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="an0" viewBox="0 0 24 24"><path fill="#e4532f" d="M8 11h8v13H8zM6 4.500 7.500 0l3 3.500h3l3-3.500L18 4.500 17 12.500H7z"/><path fill="#fff" fill-opacity=".85" d="M9 7.500h6l-.8 5H9.800z"/><path fill="#000" fill-opacity=".16" d="M12 12.500h5L16 24h-4z"/><path fill="#1b1b1a" d="M7.700 5.500h1.600v1.700H7.700zM14.700 5.500h1.600v1.700h-1.600z"/></symbol>
+  <symbol id="an1" viewBox="0 0 24 24"><path fill="#2b7fd4" d="M6 11 5.500 0 10.500 3v8zM18 11l.5-11-5 3v8zM4 10h16l1 8-4 6H7l-4-6z"/><path fill="#000" fill-opacity=".16" d="M12 10h8l1 8-4 6h-5z"/><path fill="#fff" fill-opacity=".85" d="M9.500 16h5l-1 3.500h-3z"/><path fill="#1b1b1a" d="M7 13h1.900v2H7zM15.100 13H17v2h-1.900z"/></symbol>
+  <symbol id="an2" viewBox="0 0 24 24"><path fill="#f2b01e" d="M3.500 10 4.500 2l6 5.500h3l6-5.500 1 8 .5 8-4 6H7l-4-6z"/><path fill="#000" fill-opacity=".14" d="M12 7.500h1.500l6-5.500 1 8 .5 8-4 6h-5z"/><path fill="#1b1b1a" d="M11.300 7.500h1.400V11h-1.400zM8.500 8h1.300v2.300H8.500zM14.200 8h1.300v2.300h-1.300zM7 13h1.900v2H7zM15.100 13H17v2h-1.900z"/><path fill="#fff" fill-opacity=".9" d="M9.500 16.500h5l-1 3h-3z"/></symbol>
+  <symbol id="an3" viewBox="0 0 24 24"><path fill="#8e4ec6" d="M5 6l6-3.500L17 5l1 7-1.500 3.500L20 24H4l3-8.500L4.500 12z"/><path fill="#000" fill-opacity=".16" d="M11 2.500 17 5l1 7-1.500 3.500L20 24h-8z"/><path fill="#f08a1c" d="M16 9l7.500 2.200L16 13.500z"/><path fill="#1b1b1a" d="M12.500 7h2v2.200h-2z"/></symbol>
+</svg>
 <header class="topbar">
   <a class="brand" href="#" title="Overview">
     <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3.5 2.5v11M8 1.5v13M12.5 3v10" stroke="#fff" stroke-width="1.2" stroke-linecap="round" opacity=".55"/><rect x="2" y="5" width="3" height="5" rx="1" fill="#fff"/><rect x="6.5" y="3.5" width="3" height="6" rx="1" fill="#93b4ff"/><rect x="11" y="6" width="3" height="4" rx="1" fill="#fff"/></svg></span>
@@ -38,8 +45,9 @@
       <h1 data-i18n="heroTitle"></h1>
       <p class="hero-sub" data-i18n="heroSub"></p>
       <div class="hero-cta">
-        <a class="primary" id="ctaRun" href="#runs" data-i18n="ctaRun"></a>
-        <a class="ghost" id="ctaGame" href="#games" data-i18n="ctaGame"></a>
+        <a class="replay big" id="ctaGame" href="#games"></a>
+        <a class="ghost" href="play/" data-i18n="ctaPlay"></a>
+        <a class="ghost" id="ctaRun" href="#runs" data-i18n="ctaRun"></a>
       </div>
       <div id="liveBanner" class="live-banner" hidden></div>
     </div>
@@ -50,6 +58,21 @@
       <div class="cap" id="heroCap"></div>
     </div>
   </section>
+
+  <!-- the replay, up front: a picture of the real board and a haggle that really took place on it (ds_r3, round 1, roll 10) -->
+  <a class="town-banner" id="townBanner" href="#games">
+    <span class="tb-text">
+      <span class="tb-eye" data-i18n="bannerEye"></span>
+      <strong class="tb-title" data-i18n="bannerT"></strong>
+      <span class="tb-sub" data-i18n="bannerD"></span>
+      <span class="tb-go"><span class="replay light big" id="bannerGo"></span><small id="bannerLen"></small></span>
+    </span>
+    <span class="tb-pic" aria-hidden="true"><span class="tb-in">
+      <img id="bannerPic" data-src="/static/town.webp" width="1200" height="600" alt="" decoding="async">
+      <i class="tb-b d b1"><b data-i18n="act_SUBMIT_DEAL"></b> $400</i><i class="tb-b a b2"><b data-i18n="act_SUBMIT_DEAL"></b> $650</i>
+      <i class="tb-b d b3"><b data-i18n="act_SUBMIT_DEAL"></b> $520</i><i class="tb-b a b4"><b class="yes" data-i18n="act_ACCEPT_DEAL"></b> $520</i>
+    </span></span>
+  </a>
 
   <section class="loop" aria-label="RSI loop">
     <div class="loop-step"><span class="loop-n">1</span><div><b data-i18n="loop1T"></b><p data-i18n="loop1D"></p></div></div>
@@ -123,6 +146,7 @@
     <button class="ghost" id="howBtn" type="button" data-i18n="howRead"></button>
   </div>
   <div class="howread card" id="howRead" hidden></div>
+  <section class="replay-strip" id="runReplay" hidden></section>
   <div class="kpis" id="runKpis"></div>
   <div class="term">
     <aside class="watch card" id="watchList"></aside>
@@ -202,6 +226,19 @@
 <!-- ======================= game table ======================= -->
 <main id="table" class="table" hidden>
   <section class="board-wrap">
+    <div id="stage" class="stage" hidden>
+      <canvas id="townCanvas" aria-hidden="true"></canvas>
+      <div id="pins" class="pins" aria-hidden="true"></div>
+      <div id="bubbles" class="pins bubbles" aria-hidden="true"></div>
+      <div class="stage-head">
+        <div class="stage-where"><div class="stage-round" id="stageRound"></div><div id="rollSlot"></div></div>
+        <p class="stage-note" id="stageNote" aria-live="polite"></p>
+        <div class="gauge" id="gauge" hidden></div>
+      </div>
+      <button type="button" class="stage-btn" id="bubBtn" aria-pressed="true" data-i18n-title="bubblesTip"><svg viewBox="0 0 20 18" width="17" height="15" aria-hidden="true"><path d="M4 1.5h12A2.5 2.5 0 0 1 18.5 4v6a2.5 2.5 0 0 1-2.5 2.5H9.5L5.5 16v-3.5H4A2.5 2.5 0 0 1 1.5 10V4A2.5 2.5 0 0 1 4 1.5Z"/></svg><span data-i18n="bubbles"></span></button>
+      <div class="stage-tip" id="stageTip" hidden></div>
+      <div class="stage-card" id="stageCard" hidden></div>
+    </div>
     <div id="board" class="board">
       <div class="center" id="center">
         <div class="center-head">
@@ -218,11 +255,15 @@
     <div class="players" id="playerCards"></div>
     <div class="side-tabs" role="tablist">
       <button type="button" data-tab="chart" data-i18n="tabChart"></button>
+      <button type="button" data-tab="talk" id="talkTab" data-i18n="tabTalk" hidden></button>
       <button type="button" data-tab="log" data-i18n="log"></button>
     </div>
+    <div class="tab-body" id="tabTalk" hidden></div>
     <div class="tab-body" id="tabChart">
-      <div id="gameChart" class="game-chart"></div>
+      <div class="cap" id="capMatch" hidden></div>
+      <div id="matchChart" class="game-chart" hidden></div>
       <div class="cap" data-i18n="capGame"></div>
+      <div id="gameChart" class="game-chart"></div>
       <p class="hint" data-i18n="chartHint"></p>
     </div>
     <div class="log-wrap" id="tabLog" hidden>
@@ -237,9 +278,12 @@
       <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
       <option value="4">4×</option><option value="8">8×</option><option value="20">20×</option>
     </select>
-    <input id="scrub" type="range" min="0" max="0" value="0">
+    <select id="pace" data-i18n-title="paceTip" hidden><option value="best" data-i18n="paceBest"></option><option value="full" data-i18n="paceFull"></option></select>
+    <select id="tableSel" data-i18n-title="tableTip" hidden></select>
+    <div class="scrub-wrap"><div class="rounds" id="rounds" aria-hidden="true" hidden></div><input id="scrub" type="range" min="0" max="0" value="0" data-i18n-title="scrubTip"></div>
     <span class="scrub-label" id="scrubLabel"></span>
     <label class="toggle"><input id="thoughts" type="checkbox" checked> <span data-i18n="showThoughts"></span></label>
+    <button id="viewBtn" type="button" class="ghost small"></button>
     <span class="live-dot" id="liveDot" hidden></span>
     <button id="stopLive" type="button" class="ghost small" data-i18n="stopLive" hidden></button>
   </footer>
@@ -248,7 +292,9 @@
 <div class="overlay" id="overlay" hidden>
   <div class="podium-card dark">
     <h2 id="overTitle"></h2>
+    <div class="learn" id="overLearn" hidden></div>
     <table class="final" id="finalTable"></table>
+    <ul class="over-facts" id="overFacts"></ul>
     <div class="over-actions">
       <button class="ghost" id="overClose" type="button" data-i18n="close"></button>
       <button class="ghost" id="overReplay" type="button" data-i18n="watchAgain"></button>
@@ -293,10 +339,19 @@
     </div>
   </form>
 </dialog>
+<dialog class="login notes-dlg" id="notesDlg" aria-labelledby="notesT">
+  <div class="nd">
+    <div class="nd-top"><h2 id="notesT"></h2><button type="button" class="ghost small" id="notesX" data-i18n="close"></button></div>
+    <label class="nd-pick"><input type="range" id="notesR" min="0" value="0" aria-labelledby="notesV"><span id="notesV"></span></label>
+    <p class="nd-change" id="notesC"></p>
+    <div class="notes nd-body" id="notesB"></div>
+  </div>
+</dialog>
 <div class="toast" id="toast" hidden></div>
 <script src="/static/i18n.js"></script>
 <script src="/static/charts.js"></script>
 <script src="/static/rsi.js"></script>
+<script src="/static/match.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

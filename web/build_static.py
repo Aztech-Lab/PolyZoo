@@ -22,7 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import server  # noqa: E402
 
-STATIC_FILES = ["style.css", "i18n.js", "charts.js", "rsi.js", "app.js"]
+STATIC_FILES = ["style.css", "i18n.js", "charts.js", "rsi.js", "match.js", "app.js",
+                "town.js", "town.webp"]  # town.js: the 3D board, built by web/play/build.mjs, loaded when a game opens
 
 
 def write_json(path, data):
@@ -33,11 +34,11 @@ def write_json(path, data):
 
 def build(out, data_url=""):
     if os.path.exists(out):
-        if not os.path.isfile(os.path.join(out, ".deedpool-site")):
+        if not os.path.isfile(os.path.join(out, ".polyzoo-site")):
             sys.exit(f"{out} exists and is not a site this script built; pick another --out")
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "static"))
-    open(os.path.join(out, ".deedpool-site"), "w").close()  # marks the folder as ours to replace
+    open(os.path.join(out, ".polyzoo-site"), "w").close()  # marks the folder as ours to replace
     open(os.path.join(out, ".nojekyll"), "w").close()        # serve files as they are
 
     for name in STATIC_FILES:
@@ -46,14 +47,16 @@ def build(out, data_url=""):
         page = f.read()
     # relative paths (the site lives under /<repo>/), and the switch that turns on static mode
     page = page.replace('href="/static/', 'href="static/').replace('src="/static/', 'src="static/')
-    switch = "window.DEEDPOOL_STATIC = true;"
+    switch = "window.POLYZOO_STATIC = true;"
     if data_url:  # live data from a dataset (web/publish_hf.py); this copy stays as the fallback
-        switch += f" window.DEEDPOOL_DATA = {json.dumps(data_url)};"
+        switch += f" window.POLYZOO_DATA = {json.dumps(data_url)};"
     page = page.replace('<script src="static/i18n.js">',
                         f'<script>{switch}</script>\n<script src="static/i18n.js">', 1)
-    assert "window.DEEDPOOL_STATIC" in page and "/static/" not in page
+    assert "window.POLYZOO_STATIC" in page and "/static/" not in page
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
         f.write(page)
+
+    shutil.copytree(server.PLAY, os.path.join(out, "play"))  # the paper-town game (built by web/play/build.mjs)
 
     data = os.path.join(out, "data")
     write_json(os.path.join(data, "boards.json"), server.BOARDS)
@@ -82,7 +85,7 @@ def build(out, data_url=""):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--out", default=os.path.join(server.PROJECT, "_site"))
-    p.add_argument("--data-url", default=os.environ.get("DEEDPOOL_DATA_URL", ""),
+    p.add_argument("--data-url", default=os.environ.get("POLYZOO_DATA_URL", ""),
                    help="read the data from this base URL (a dataset filled by web/publish_hf.py), falling back to the copy here")
     args = p.parse_args()
     build(os.path.abspath(args.out), args.data_url)

@@ -11,7 +11,6 @@ position; if it differs, the timeline is returned with a note saying where it di
 import contextlib
 import io
 import os
-import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -115,12 +114,11 @@ def rebuild_timeline(log, board):
         return [], "This game was played without a fixed seed, so it cannot be replayed."
     order = rsi.get("order") or list(log.get("final", {}))
     script = Script(log)
-    random.seed(seed)
     game = GameManager(order, agents={n: ReplayAgent(n, script) for n in order},
                        maxNegotiationTurns=settings.get("max_negotiation_turns", 6),
                        maxCallsPerTurn=settings.get("max_calls_per_turn"),
                        maxTurns=None if not settings.get("horizon_shown") else settings.get("turns"),
-                       board=board)
+                       board=board, seed=seed)
     note = None
     with contextlib.redirect_stdout(io.StringIO()):
         try:

@@ -1,21 +1,35 @@
-# Deedpool
+# PolyZoo
 
 **LLM agents negotiate every trade in a four-player property game, and rewrite their own playbooks after every
-generation.** Deedpool is a playground for multi-agent negotiation and recursive self-improvement (RSI): the engine
+generation.** PolyZoo is a playground for multi-agent negotiation and recursive self-improvement (RSI): the engine
 checks and executes every deal, the dice are seeded and every score is exact, so you can see what the agents say,
 what they do, and what each decision was worth.
 
-- **Watch:** https://aztech-lab.github.io/Deedpool/ (every game and RSI run, with each agent's private reasoning next
+- **Watch:** https://aztech-lab.github.io/PolyZoo/ (every game and RSI run, with each agent's private reasoning next
   to what it tells the table; updated live while experiments run)
-- **Data:** https://huggingface.co/datasets/hwang714/rsi-deedpool (every run, game and playbook version as JSON; the
+- **Data:** https://huggingface.co/datasets/hwang714/rsi-polyzoo (every run, game and playbook version as JSON; the
   site reads from there)
 - A paper on what the agents learn is in preparation.
 - **License:** the data on Hugging Face is CC BY-NC 4.0. The code has several contributors and is not yet under an
   open-source license; please ask (open an issue) before reusing it.
 
+## The paper-town story
+
+https://aztech-lab.github.io/PolyZoo/play/ explains the whole idea in about four minutes: a pop-up paper town drawn
+with three.js, where four origami animals (the agents) buy land, haggle, and rewrite their notebooks between rounds.
+You can answer real offers yourself and compare your choices with the AI's. Everything is a recording of one RSI run
+(`?run=ds_r3` or `?run=gm_r3`); no model is called and nothing is computed on a server.
+
+- Source: `web/play/` (`src/` for the scene, `build_story.py` turns saved runs into small story files, `build.mjs` bundles).
+- Rebuild: `cd web/play && npm install && npm run build`; new recordings: `.venv/bin/python web/play/build_story.py RUN_ID`.
+  The built files in `web/play/dist/` are part of the repo, so the site build needs no Node.
+- The bundles include [three.js](https://threejs.org) (MIT License, `web/play/dist/three-LICENSE.txt`).
+- About 160 KB in total, compressed. Frames are drawn only while something moves (none while you read or pause), at most
+  60 a second, with fewer pixels on slow devices.
+
 ## Watch games in the browser
 
-**Public replays:** https://aztech-lab.github.io/Deedpool/ (every saved game and RSI run; built and published by `.github/workflows/pages.yml` on every push to `main`). The site reads its data from the [Hugging Face dataset](https://huggingface.co/datasets/hwang714/rsi-deedpool) and checks it every minute, so new runs and generations appear without a rebuild; the copy built into the site is the fallback. The public site is static: the browser does all the playing back and drawing, and live games and accounts are off. To build it yourself: `.venv/bin/python web/build_static.py` (writes `_site/`).
+**Public replays:** https://aztech-lab.github.io/PolyZoo/ (every saved game and RSI run; built and published by `.github/workflows/pages.yml` on every push to `main`). The site reads its data from the [Hugging Face dataset](https://huggingface.co/datasets/hwang714/rsi-polyzoo) and checks it every minute, so new runs and generations appear without a rebuild; the copy built into the site is the fallback. The public site is static: the browser does all the playing back and drawing, and live games and accounts are off. To build it yourself: `.venv/bin/python web/build_static.py` (writes `_site/`).
 
 The full version, with live games and accounts, runs locally:
 
@@ -23,6 +37,8 @@ The full version, with live games and accounts, runs locally:
 .venv/bin/python web/server.py        # then open http://localhost:8765
 ```
 
+- **Matches**: one match = one whole RSI run (for example 12 rounds of 4 tables). It plays back in one go on a pop-up paper town: the animals roll, buy, haggle and pay; after each round every agent rewrites its notebook, the page turns, and the next round starts. *Highlights* (a bit over a minute per round) shows the one to three most telling negotiations of a round in full, *Everything* plays every step. The bar at the bottom covers the whole match; tables can be switched, and a click on a notebook opens the notes. *Bubbles* (switch on the board) shows what each agent thinks, says and decides above its animal's head: first the thought, then the words and the decision; click one to pause and read all of it. Switched off, the words appear in a card below instead. **Color on the town means one thing: who.** Each animal has a color, and so have its houses, bubbles and lines; the districts are plain paper, told apart by their buildings, the name on the ground and a small sign on the road squares and in the player cards. A district takes a color only when one player owns all of it. While two animals haggle, the properties on offer are ringed, a dotted line runs to the player who would get them, and *If agreed* shows what the deal would do to each score. The gauge at the top left follows the skill that the notes are about: how many times the list price the agents offer for land, round by round; the end card compares the first round with the last, whether or not it improved. `Flat board` switches to the 2D board, which is also what devices without 3D get. The town is drawn on the viewer's device, only while something moves (`web/static/match.js` runs the match, `web/static/town.js` is the 3D bundle built from `web/play/src/stage.js` by `cd web/play && npm run build`; about 120 KB compressed, loaded when a game opens).
+- **Ways into a match**: the green buttons. On the home page: *Watch a match*, the banner with the paper town, *Watch replay* on every match card and the list at the bottom. On a match's market page: a strip with one chip per round (a click starts the match at that round), *Watch round N* beside the chart, and *Watch* on every table. The banner's picture (`web/static/town.webp`) is a still of the real board; its bubbles replay a real haggle from that match.
 - **Replays**: every saved game (`logs/`, and every game of an RSI run in `runs/`) plays back as an animated board with the agents' messages, private thoughts, offers and trades. Games saved before 2026-12-11 have no step-by-step timeline; they are rebuilt on the fly by replaying the recorded decisions on the same dice (`web/replay.py`, exact for all existing logs; no model calls, nothing on disk changes).
 - **RSI market** (`#run=<run>`): one page per RSI run in `runs/`, drawn like a stock chart. One candle per playbook version of an agent: open = the previous version's average score (v000: the table average), close = this version's average, wicks = its best and worst game, rungs = words changed in the playbook (one rung = a round number of words). Below: decision indicators per version (bid/ask premium, self-harming accepts, edge, ...; also the LLM analyst's proposed metrics), and an inspector with the agent's own changelog, the playbook with a word diff against the previous version, and that version's games. Links: `#run=<run>&l=<A-D>&v=<version>`.
 - **Score K-lines in a game**: one candle per dice roll and player (open/close = score before/after the roll, wicks = extremes in between); click a candle to jump there.

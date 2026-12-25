@@ -1775,6 +1775,37 @@ def test_city20_mock_games_with_opening_deal_stay_consistent():
     assert deals > 0
 
 
+def test_nothing_outside_the_game_can_shift_its_dice():
+    from scenarios import deal_properties
+
+    class Retrying(RuleBasedAgent):
+        """Draws from the shared random stream before every reply, as a wait before a retried model call does."""
+        def decide_buy(self, *args):
+            random.uniform(0, 5)
+            return super().decide_buy(*args)
+
+        def open_negotiation(self, *args):
+            random.uniform(0, 5)
+            return super().open_negotiation(*args)
+
+    def play(agent_class, seed):
+        game = GameManager(FOUR, agents={n: agent_class(n, propose=True) for n in FOUR}, board=CITY,
+                           maxTurns=40, maxCallsPerTurn=12, seed=seed)
+        with quiet():
+            deal_properties(game, 3)
+            hands = [sorted(p.ownedProperties) for p in game.players]
+            for _ in range(40):
+                game.executeTurn()
+        return hands, [e["dice"] for e in game.timeline if e["type"] == "roll"]
+
+    for seed in (1000, 1001, 7):
+        calm = play(RuleBasedAgent, seed)
+        assert play(Retrying, seed) == calm
+        random.seed(seed)  # the numbers are those random.seed(seed) always gave: old games replay exactly
+        random.sample(range(20), 12)
+        assert calm[1] == [[random.randint(1, 6), random.randint(1, 6)] for _ in calm[1]]
+
+
 # ------------------------------------------------------------------ runner
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

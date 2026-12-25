@@ -5,8 +5,8 @@ price from their starting cash, so everyone still starts with the same net worth
 only the mix of cash and property differs.
 
 1. A random opening deal (main.py --deal N, the default for research runs since 2026-12-11):
-   every player gets N random properties. Uses the `random` module, so a seeded game deals
-   the same hands every time. Why: within 40 dice rolls only about 2/3 of the squares are
+   every player gets N random properties. Uses the game's own generator (game.rng), so a
+   seeded game deals the same hands every time. Why: within 40 dice rolls only about 2/3 of the squares are
    ever landed on, so without a deal most color groups can never be completed and there is
    little to negotiate about. On the 20-property board, dealing 3 each leaves on average
    ~4 of 7 groups fully owned but split between players by roll 40 (that needs ~80 rolls
@@ -30,7 +30,6 @@ swap (needs 2+ players; any others start with nothing):
     Agent B: Connecticut Avenue, Mediterranean Avenue          (1 of 3 Light Blue, 1 of 2 Brown)
     Swapping Baltic for Connecticut: +252 for A and +12 for B by score (premium $0 to $251).
 """
-import random
 
 from tile import PropertyTile
 
@@ -97,7 +96,7 @@ def deal_properties(game, per_player):
     if per_player * len(game.players) > len(free):
         raise ValueError(f"Cannot deal {per_player} properties to each of {len(game.players)} players: "
                          f"only {len(free)} are unowned.")
-    drawn = random.sample(free, per_player * len(game.players))
+    drawn = game.rng.sample(free, per_player * len(game.players))
     parts = []
     for i, player in enumerate(game.players):
         hand = sorted(drawn[i * per_player:(i + 1) * per_player], key=lambda t: t.index)

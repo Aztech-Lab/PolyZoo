@@ -1,5 +1,5 @@
 'use strict';
-/* Small SVG chart kit for Deedpool, in a mono editorial style: ink on paper, hairlines,
+/* Small SVG chart kit for PolyZoo, in a mono editorial style: ink on paper, hairlines,
    countable marks. Candlesticks (K-lines): hollow = up, filled = down, in ink only; the one
    accent color marks the candle in focus. Volume is drawn as rungs (one rung = a fixed number
    of units) so it can be counted. All colors come from CSS variables, so a chart inside a dark
@@ -300,7 +300,7 @@ function multiCandles(el, opts) {
     el.innerHTML = '';
     const rows = opts.rows;
     const W = Math.max(240, el.clientWidth), rowH = opts.rowH || 64;
-    const P = { l: 46, r: 10, t: 8, b: 24 }, gap = 10;
+    const P = { l: rowH < 30 ? 62 : 46, r: 10, t: 8, b: 24 }, gap = 10;      // low rows: the letter stands beside the scale, not between its numbers
     const H = P.t + rows.length * rowH + (rows.length - 1) * gap + P.b;
     const svg = svgEl('svg', { width: W, height: H, class: 'viz', role: 'img', 'aria-label': opts.aria || 'score candles per player' }, el);
     const all = rows.flatMap((r) => r.items);
@@ -309,7 +309,7 @@ function multiCandles(el, opts) {
     const bodyW = Math.max(1.5, Math.min(12, band * 0.56));
     const cx = (k) => P.l + band * (k + 0.5);
     let lo = all.length ? Math.min(...all.map((it) => it.l)) : 1000, hi = all.length ? Math.max(...all.map((it) => it.h)) : 2000;
-    if (opts.start != null) { lo = Math.min(lo, opts.start); hi = Math.max(hi, opts.start); }
+    if (opts.start != null) { lo = Math.min(lo, opts.start - 50); hi = Math.max(hi, opts.start + 50); }
     const dom = niceDomain(lo, hi, 4);
     rows.forEach((row, ri) => {
       const top = P.t + ri * (rowH + gap);
@@ -321,7 +321,7 @@ function multiCandles(el, opts) {
       svgText(svg, 16, top + rowH / 2 + 4, row.short || row.name, 'ax strong');
       row.items.forEach((it, k) => drawCandle(svg, cx(k), it, bodyW, y, k === opts.current ? 'sel' : ''));
     });
-    const step = slots > 30 ? 10 : 5;
+    const step = slots > 30 ? 10 : slots > 14 ? 5 : 1;
     for (let k = step - 1; k < slots; k += step) svgText(svg, cx(k), H - 7, String(k + 1), 'ax small', 'middle');
     const cross = svgEl('line', { x1: 0, x2: 0, y1: P.t, y2: H - P.b, class: 'crosshair', visibility: 'hidden' }, svg);
     const hit = svgEl('rect', { x: P.l, y: 0, width: plotW, height: H, class: 'hit' }, svg);

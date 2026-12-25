@@ -9,7 +9,7 @@ import copy
 import io
 import json
 import os
-import random
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,9 +28,8 @@ FOUR = ["Agent A", "Agent B", "Agent C", "Agent D"]
 
 def mock_game(seed=3, turns=40, board="city20", deal=3, calls=12):
     """A seeded rule-bot game, played the way main.py plays it. Returns (game, log)."""
-    random.seed(seed)
     agents = {n: RuleBasedAgent(n, propose=True, float_ideas=i % 2 == 1) for i, n in enumerate(FOUR)}
-    game = GameManager(FOUR, agents=agents, maxCallsPerTurn=calls, maxTurns=turns, board=board)
+    game = GameManager(FOUR, agents=agents, maxCallsPerTurn=calls, maxTurns=turns, board=board, seed=seed)
     with contextlib.redirect_stdout(io.StringIO()):
         deal_properties(game, deal)
         for _ in range(turns):
@@ -195,6 +194,53 @@ def test_run_payload_from_a_synthetic_run():
             assert "Agent B" not in run["lineages"]  # no notes folder: skipped, not an error
         finally:
             server.PROJECT = saved
+
+
+def test_play_page_is_served_and_self_contained():
+    """The paper-town game: its built files exist, load nothing from other sites and hold no local paths."""
+    names = set(os.listdir(server.PLAY))
+    assert {"index.html", "play.js", "ds_r3.json", "ds_r3.notes.json", "gm_r3.json", "gm_r3.notes.json"} <= names, names
+    page = open(os.path.join(server.PLAY, "index.html"), encoding="utf-8").read()
+    assert not re.search(r'(?:src|href)="(?:https?:)?//', page)
+    for name in names:
+        text = open(os.path.join(server.PLAY, name), encoding="utf-8").read()
+        assert "/Users/" not in text and "/home/" not in text, name
+    for name in ("ds_r3.json", "gm_r3.json"):
+        story = json.load(open(os.path.join(server.PLAY, name), encoding="utf-8"))
+        assert len(story["gens"]) == len(story["bid"]) == len(story["books"][0]) == 12
+
+
+def test_main_page_loads_only_its_own_files():
+    """Every script of the main page is served, is copied to the public site, and the 3D board travels with them."""
+    import build_static
+    page = open(os.path.join(server.STATIC, "index.html"), encoding="utf-8").read()
+    used = re.findall(r'(?:src|href)="/static/([^"]+)"', page)
+    assert "match.js" in used and "app.js" in used and not re.search(r'(?:src|href)="(?:https?:)?//', page)
+    assert set(used) | {"town.js"} == set(build_static.STATIC_FILES)
+    for name in build_static.STATIC_FILES:
+        if name.endswith(".webp"):
+            continue
+        text = open(os.path.join(server.STATIC, name), encoding="utf-8").read()
+        assert "/Users/" not in text and "/home/" not in text, name
+
+
+def test_old_games_rebuild_right_when_opened_together():
+    """Old logs are replayed on the shared dice stream; several visitors at once must not mix their dice."""
+    from concurrent.futures import ThreadPoolExecutor
+    old = [g for g in server.list_games() if not g["has_timeline"] and g.get("scores")][:8] * 3
+    if not old:
+        return
+    pace = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)          # switch threads as often as possible, so a mix-up cannot hide
+    try:
+        with ThreadPoolExecutor(8) as pool:
+            games = list(pool.map(lambda g: server.load_game(g["id"])[0], old))
+    finally:
+        sys.setswitchinterval(pace)
+    for g, game in zip(old, games):
+        end = [e for e in game["timeline"] if e["type"] == "standings"][-1]
+        got = {p["name"]: p["score"] for p in end["players"]}
+        assert got == g["scores"], (g["id"], got, g["scores"])
 
 
 def test_words_changed():
