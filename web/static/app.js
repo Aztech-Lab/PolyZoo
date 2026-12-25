@@ -1008,7 +1008,7 @@ function updateScrub() {
   s.max = String(G.rollIdx.length); s.value = String(done);
   $('#scrubLabel').textContent = `${done} / ${G.totalTurns || G.rollIdx.length}`;
 }
-function updatePlayBtn() { $('#playBtn').textContent = G.playing ? '⏸' : '▶'; }
+function updatePlayBtn() { $('#playBtn').classList.toggle('on', G.playing); }
 function play() {
   if (G.idx >= G.events.length && !(G.live && G.live.running)) {
     if (M.id) { G.playing = true; G.userPaused = false; updatePlayBtn(); $('#overlay').hidden = true; loadRound(lastRound() ? 0 : M.round + 1, { turn: true }); return; }

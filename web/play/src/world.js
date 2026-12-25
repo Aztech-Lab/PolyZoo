@@ -100,13 +100,13 @@ export class World {
   }
 
   /* ---- static scenery ---- */
-  buildMat() {
+  buildMat() {   // under the warm light this fill comes out as #b7dad0, the --mat of the pages
     const c = document.createElement('canvas'); c.width = c.height = 256;
     const x = c.getContext('2d');
-    x.fillStyle = '#1f655c'; x.fillRect(0, 0, 256, 256);
-    x.strokeStyle = 'rgba(255,255,255,.075)'; x.lineWidth = 1;
+    x.fillStyle = '#afd5d2'; x.fillRect(0, 0, 256, 256);
+    x.strokeStyle = 'rgba(255,255,255,.15)'; x.lineWidth = 1;
     for (let i = 1; i < 5; i++) { const p = i * 51.2; x.beginPath(); x.moveTo(p, 0); x.lineTo(p, 256); x.moveTo(0, p); x.lineTo(256, p); x.stroke(); }
-    x.strokeStyle = 'rgba(255,255,255,.2)'; x.lineWidth = 3; x.strokeRect(0, 0, 256, 256);
+    x.strokeStyle = 'rgba(255,255,255,.34)'; x.lineWidth = 3; x.strokeRect(0, 0, 256, 256);
     const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.repeat.set(30, 30); t.anisotropy = 4;
     this.scene.add(this.sheet([[-60, -60, 60, 60]], -0.42, new MeshLambertMaterial({ map: t })));
   }

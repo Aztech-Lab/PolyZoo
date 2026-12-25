@@ -36,7 +36,7 @@ function placeParts() {
   if (T.on) { $('#tabTalk').append($('#feed')); $('#rollSlot').append($('#rollCount')); $('#stage').append($('#banner')); }
   else { $('#center').append($('#feed'), $('#banner')); $('.center-head').prepend($('#rollCount')); hideCard(); }
   $('#talkTab').hidden = !T.on; $('#tableSel').hidden = $('#pace').hidden = !M.id;
-  $('#viewBtn').hidden = T.broken; $('#viewBtn').textContent = t(T.on ? 'viewFlat' : 'viewTown');
+  $('#viewBtn').hidden = T.broken; $('#viewBtn').setAttribute('aria-pressed', String(!T.on)); $('#bubBtn').hidden = !T.on;
   if (!T.on && !$('#tabTalk').hidden) setSideTab('chart');
 }
 function layoutTown() {
@@ -44,22 +44,24 @@ function layoutTown() {
   T.s.resize(el.clientWidth, el.clientHeight, townRoom()); bubbleRoom();
 }
 function townRoom() {
-  const c = $('#stageCard'), b = $('#banner'), head = $('.stage-head').offsetHeight, H = $('#stage').clientHeight, sky = Math.min(head * 0.3, H * 0.1);
+  const c = $('#stageCard'), b = $('#banner'), head = $('.stage-head').offsetHeight, H = $('#stage').clientHeight, sky = Math.min(head * 0.3, H * 0.1),
+    foot = getComputedStyle($('.deck-mid')).position === 'fixed' ? 0 : $('.deck-mid').offsetHeight + 10;     // playing sits at the foot of the board, on a phone in the bar below
   // two animals talking: just enough sky for the bubble of the one who speaks
   if (T.last && T.last.close && BUBBLES) {
     const need = narrow() ? 2 * (T.tall + ($('#stage').clientWidth < 700 ? head : 0) + 78) - H : 2 * (T.tall + 75) - T.last.low - H;
-    return { l: 8, r: 8, t: Math.max(sky, Math.min(need, H * (narrow() ? 0.55 : 0.42))), b: 6 };
+    return { l: 8, r: 8, t: Math.max(sky, Math.min(need, H * (narrow() ? 0.55 : 0.42))), b: 6 + foot };
   }
   const card = Math.max(c.hidden ? 0 : c.offsetHeight, b.hidden ? 0 : b.offsetHeight);
   T.keep = PACE === 'full' || !M.id ? Math.max(T.keep, card) : card;     // step by step a card shows all the time: keep its place free
-  return { l: 8, r: 8, t: sky, b: Math.min(T.keep ? T.keep + 14 : 6, H * 0.5) };
+  return { l: 8, r: 8, t: sky, b: Math.min((T.keep ? T.keep + 14 : 6) + foot, H * 0.5) };
 }
 const narrow = () => $('#stage').clientWidth < 560 || $('#stage').clientHeight < 600;      // little room: the camera looks at the speaker alone
 const makeRoom = () => { if (T.on) T.s.room(townRoom()); };
-/* the bubbles keep off the panel with the round and the switch */
+/* the bubbles keep off the panel with the round and the two groups of controls */
 function bubbleRoom() {
   if (!T.on) return;
-  T.s.clear([$('.stage-head'), $('#bubBtn')].map((e) => ({ x: e.offsetLeft, y: e.offsetTop, w: e.offsetWidth, h: e.offsetHeight })));
+  const s = $('#stage').getBoundingClientRect();
+  T.s.clear([$('.stage-head'), $('.deck-mid'), $('.deck-end')].map((e) => e.getBoundingClientRect()).filter((r) => r.top < s.bottom && r.bottom > s.top).map((r) => ({ x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height })));
 }
 function townBoard() {
   const key = [G.board.layout, G.players.join(), LANG, M.id].join('|');

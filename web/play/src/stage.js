@@ -156,8 +156,8 @@ export function createTown(canvas, pinBox, bubBox) {
       const b = bubs.get(i); if (!b || !b.full) return;
       const down = w.ahead(() => {
         const P = (k, y) => { const p = w.who[k].position; return w.project({ x: p.x, y, z: p.z }); }, [hx, hy] = P(i, 1.5), right = j < 0 || P(j, 1.5)[0] >= hx, x = within(hx - b.w * (j < 0 ? 0.5 : right ? 0.75 : 0.25), 10, w.w - b.w - 10);
-        const top = Math.max(0, ...keepOut.filter((o) => x < o.x + o.w && o.x < x + b.w).map((o) => o.y + o.h)), feet = Math.max(P(i, 0)[1], j < 0 ? 0 : P(j, 0)[1]);
-        return Math.min(top + 8 + Math.max(b.tall, b.h) + 14 - hy, w.h - 22 - feet);
+        const top = Math.max(0, ...keepOut.filter((o) => o.y < w.h / 2 && x < o.x + o.w && o.x < x + b.w).map((o) => o.y + o.h)), floor = Math.min(w.h, ...keepOut.filter((o) => o.y >= w.h / 2).map((o) => o.y)), feet = Math.max(P(i, 0)[1], j < 0 ? 0 : P(j, 0)[1]);
+        return Math.min(top + 8 + Math.max(b.tall, b.h) + 14 - hy, floor - 22 - feet);
       });
       if (down > 2) w.lower(down);
     },
